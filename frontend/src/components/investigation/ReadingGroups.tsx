@@ -1,5 +1,5 @@
 /**
- * The populations a rule's readings make, and the decision taken over each.
+ * The piles a question's readings make, and the auditor's answer to each.
  *
  * The screen under this one settles what a description means, one wording at a
  * time. That is the right unit for a reading - two identical descriptions must
@@ -8,28 +8,34 @@
  * register is hospitality, and what would take it back out", and a taxpayer is
  * written to about a population rather than about a wording.
  *
+ * So each population is drawn as a pile: what the reader proposed for it, the
+ * words that put the lines there, and the answers an auditor can give - each
+ * one saying what it does. Agreeing a pile is one press and agrees every
+ * reading in it as it stands; any other answer is the auditor's own, recorded
+ * on each description the reader put another way. A settled pile folds away to
+ * one line and can be reopened and answered differently at any time.
+ *
  * Four things this has to get right, and each of them is a way for a screen to
  * claim more than the evidence supports:
  *
  * **A classification is not a finding.** "Likely hospitality expenditure" is
  * what the reading says; "input tax not deductible" is what an auditor decides
- * after the taxpayer has answered. The heading is the first, the decision bar
- * is the second, and the exception the provision states sits between them.
+ * after the taxpayer has answered. The pile is the first, the decision is the
+ * second, and the exception the provision states sits between them.
  *
  * **Group approval must not cost transaction-level control.** Eighteen
  * catering lines sharing a description are one reading and eighteen
  * transactions, and the seventeenth is the one with a contract behind it. Every
- * row can be taken out with a reason, the figures follow the selection, and the
- * classification is untouched - excluding a row says this decision is not about
- * it, never that the words mean something else.
+ * row can be taken out with a reason, the figures follow the selection, and an
+ * answer over the pile covers only the rows still in it.
  *
- * **What the rule permits comes from the rule.** The buttons are drawn from
- * what the API says this question offers. Article 49 raises an observation and
- * never disallows, so rule 16 has no "confirm finding" - and the route refuses
- * one regardless of what a screen draws.
+ * **What the rule permits comes from the rule.** The answers and the decisions
+ * are drawn from what the API says this question offers. Article 49 raises an
+ * observation and never disallows, so rule 16 has no "confirm finding" - and
+ * the route refuses one regardless of what a screen draws.
  *
  * **What was not read is a population too.** Rows nobody classified and rows
- * nobody could classify are groups with counts, not an omission. A page showing
+ * nobody could classify are piles with counts, not an omission. A page showing
  * only what it understood reports a clean register over the half it never
  * opened.
  */
@@ -37,11 +43,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import { investigationApi } from '../../investigation/api'
-import { sar } from '../../investigation/display'
+import { count, sar } from '../../investigation/display'
 import type {
   DocumentKindOption,
-  GroupApproved,
   GroupMember,
+  ReadingAnswer,
   ReadingGroup,
   ReadingGroups as GroupsView,
   RoleChoice,
@@ -49,43 +55,6 @@ import type {
 import { formatDay } from '../../lib/format'
 import { AskTaxpayer } from './AskTaxpayer'
 import { Chip, Notice } from './primitives'
-
-/** What each kind of group is, for the chip beside its heading. */
-const KINDS: Record<string, { label: string; tone: string }> = {
-  ENGAGED: { label: 'Reached by the criteria', tone: 'bg-amber-50 text-amber-800 ring-amber-200' },
-  RESCUED: { label: 'An exception applies', tone: 'bg-sky-50 text-sky-700 ring-sky-200' },
-  ORDINARY: { label: 'Outside the criteria', tone: 'bg-slate-100 text-slate-600 ring-slate-200' },
-  UNSETTLED: { label: 'Not settled', tone: 'bg-violet-50 text-violet-700 ring-violet-200' },
-}
-
-/**
- * The same four kinds, on a question that classifies rather than finds.
- *
- * "Reached by the criteria" over a group of revenue accounts is wrong in a way
- * that matters: nothing reached them, they were read and placed, and there is no
- * allegation anywhere on the card. The kinds still rank the work - what a
- * comparison is waiting on first, what nobody could place next, what nothing
- * reads last - and only the words change.
- *
- * Which question this is comes from the decisions it offers, not from any one
- * group: a classification alleges nothing, so it offers none, and it is the only
- * question that does. Reading it off a group's own flags would put one wording
- * on the groups an auditor can act on and another on the groups they cannot.
- */
-/**
- * What a group reads once every reading under it has been agreed.
- *
- * One chip for every question rather than one per kind, because it says
- * something about the auditor's work rather than about the population: whatever
- * the group is, it is settled, and there is nothing left on it to press.
- */
-const SETTLED = { label: 'Confirmed', tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
-
-const CLASSIFYING: Record<string, { label: string; tone: string }> = {
-  ENGAGED: { label: 'Ready to confirm', tone: 'bg-amber-50 text-amber-800 ring-amber-200' },
-  ORDINARY: { label: 'Nothing compares against it', tone: 'bg-slate-100 text-slate-600 ring-slate-200' },
-  UNSETTLED: { label: 'Not placed', tone: 'bg-violet-50 text-violet-700 ring-violet-200' },
-}
 
 /** What each decision is called, and what pressing it does. */
 const DECISIONS: Record<string, { label: string; effect: string }> = {
@@ -150,6 +119,9 @@ const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 /** How many rows to draw before the rest go behind a count. */
 const SHOWN = 12
 
+/** How many of a pile's descriptions are quoted on its face. */
+const QUOTED = 4
+
 /**
  * The default for a question whose check declares no document.
  *
@@ -162,9 +134,51 @@ const NOTHING_DECLARED: DocumentKindOption[] = []
 /** For every question but the chart of accounts, whose rows have no role. */
 const NO_ROLES: RoleChoice[] = []
 
+/** For a question whose answers are its own service's, not the generic three. */
+const NO_ANSWERS: ReadingAnswer[] = []
+
+/**
+ * The reading every row of a rescued pile carries. Not one of the three answers
+ * an auditor gives - an exception is something the reading identifies and the
+ * auditor agrees with - so agreeing it is its own button.
+ */
+const EXCEPTION_APPLIES: ReadingAnswer = {
+  value: 'EXCLUDED',
+  label: 'An exception applies',
+  effect: 'Counted as examined and out of the finding, under the exception the reading names.',
+}
+
+/** How many piles a question holds, and how many need nothing more. */
+export interface PileCounts {
+  open: number
+  settled: number
+}
+
+/**
+ * How a pile is worked, which is decided by the question rather than the pile.
+ *
+ *   answer    the generic three: the reading is agreed, or answered otherwise
+ *   classify  the chart of accounts: confirmed at each account's own role
+ *   service   rule 22's: read and agreed by a panel of its own, so the pile
+ *             carries the decision and the readings are agreed underneath
+ */
+type Mode = 'answer' | 'classify' | 'service'
+
+/**
+ * Whether a pile needs nothing more: every reading still in it agreed.
+ *
+ * Read off the rows rather than the group's own count, because that count
+ * includes a row the auditor took out - and an answer over the pile covers
+ * only the rows left in it, so the pile would otherwise never settle.
+ */
+function isSettled(group: ReadingGroup): boolean {
+  const live = group.members.filter((member) => !member.excludedByAuditor)
+  return live.length === 0 || live.every((member) => member.settled)
+}
+
 export function ReadingGroups({
   caseId, number, question, ruleLabel = '', ruleArticle = '', settledBy = NOTHING_DECLARED,
-  readElsewhere = false, reload = 0, onSettled,
+  readElsewhere = false, reload = 0, onSettled, answers = NO_ANSWERS, onCounts,
 }: {
   caseId: string
   /** What the rule is about. Carried so an ask raised over one of these
@@ -201,6 +215,12 @@ export function ReadingGroups({
    */
   reload?: number
   onSettled?: () => void
+  /** What an auditor can say about one of this question's descriptions, and
+   *  what each answer does. A pile offers the same answers, for all of it. */
+  answers?: ReadingAnswer[]
+  /** Told how many piles are open and settled whenever the piles change, so the
+   *  desk can say how much is left without drawing them itself. */
+  onCounts?: (counts: PileCounts) => void
 }) {
   const [view, setView] = useState<GroupsView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -216,6 +236,8 @@ export function ReadingGroups({
    *  refines one of them afterwards. Sharing one flag is what made the whole
    *  screen wait on a question about gifts. */
   const [kinds, setKinds] = useState<{ busy: boolean; reason: string } | null>(null)
+  /** Settled piles the auditor has opened again to change their answer. */
+  const [reopened, setReopened] = useState<Set<string>>(() => new Set())
 
   const load = useCallback(
     () =>
@@ -262,7 +284,12 @@ export function ReadingGroups({
         setKinds({ busy: true, reason: '' })
         try {
           const split = await investigationApi.askForKinds(caseId, number, question)
-          setKinds({ busy: false, reason: split.read ? '' : (split.reason ?? '') })
+          // Said only where something went wrong. "There was nothing of that
+          // kind to divide" is the ordinary answer on most registers, and a
+          // note saying so in the provision's numbering is noise on every one.
+          const quiet = split.read > 0
+            || split.outcome === 'NOTHING_TO_READ' || split.outcome === 'NOTHING_OUTSTANDING'
+          setKinds({ busy: false, reason: quiet ? '' : (split.reason ?? '') })
           await load()
         } catch (cause: unknown) {
           // Never fatal. Limb (g) undivided is the answer this screen gave
@@ -298,8 +325,22 @@ export function ReadingGroups({
     onSettled?.()
   }, [load, onSettled])
 
+  const piles = useMemo(
+    () => (view && view.available ? view.groups.filter((group) => group.total > 0) : []),
+    [view],
+  )
+
+  /* Told upward on every change, so the count beside the topic and the one at
+     the top of the desk move as the piles do - from the same piles, never from
+     a tally of their own. */
+  useEffect(() => {
+    if (view === null) return
+    const open = piles.filter((group) => !isSettled(group)).length
+    onCounts?.({ open, settled: piles.length - open })
+  }, [view, piles, onCounts])
+
   if (error) return <p className="text-xs text-rose-700">{error}</p>
-  if (!view) return <p className="text-xs text-slate-500">Loading the populations…</p>
+  if (!view) return <p className="text-xs text-slate-500">Loading the piles…</p>
   if (!view.available) {
     /* Why there is nothing, rather than an empty page. A case with no bank
        statement and a case whose every credit was explained look identical
@@ -307,84 +348,309 @@ export function ReadingGroups({
     return <p className="text-xs text-slate-500">{view.reason}</p>
   }
 
+  const mode: Mode = readElsewhere ? 'service' : view.decisions.length === 0 ? 'classify' : 'answer'
+  const open = piles.filter((group) => !isSettled(group))
+  const settled = piles.filter(isSettled)
+  const reopen = (key: string, again: boolean) =>
+    setReopened((was) => {
+      const next = new Set(was)
+      if (again) next.add(key)
+      else next.delete(key)
+      return next
+    })
+
+  const card = (group: ReadingGroup, onCollapse?: () => void) => (
+    <PileCard
+      key={group.key}
+      group={group}
+      mode={mode}
+      answers={answers}
+      child={group.parent !== ''}
+      decisions={view.decisions}
+      caseId={caseId}
+      number={number}
+      question={question}
+      ruleLabel={ruleLabel}
+      ruleArticle={ruleArticle}
+      settledBy={settledBy}
+      roles={view.roles ?? NO_ROLES}
+      onChanged={changed}
+      onCollapse={onCollapse}
+    />
+  )
+
   return (
-    <div className="space-y-2.5">
-      {/* What the reading is doing, above the populations it produces.
-          Never silent: an auditor looking at one group called "Not yet read"
-          has to be able to tell a model that is still working from one that
-          answered unreadably from one that was never connected, and the three
-          are fixed in three different places. */}
+    <div className="space-y-3">
+      {/* What the reading is doing, above the piles it produces. Never silent:
+          an auditor looking at one pile called "Not yet read" has to be able to
+          tell a model that is still working from one that answered unreadably
+          from one that was never connected, and the three are fixed in three
+          different places. */}
       {run?.busy ? (
-        <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
-          Reading the descriptions now. Each distinct wording goes to a model once, so a register
-          with a few hundred of them takes a few minutes. The groups below fill in when it
+        <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs leading-relaxed text-sky-800">
+          The reader is going through the descriptions now. Each distinct wording is read once, so a
+          register with a few hundred of them takes a few minutes. The piles fill in when it
           finishes.
         </p>
       ) : null}
       {/* A run that answered for none of them is not a shortfall, it is a
           failure, and the two must not look alike. An amber note under an empty
-          set of groups reads as "some are still coming"; this one has to read as
+          set of piles reads as "some are still coming"; this one has to read as
           "this check did not run", because the alternative is an auditor taking
           an unread register for a clean one. */}
       {run && !run.busy && run.reason ? (
         <p
           className={
             run.outcome === 'ANSWERED_NOTHING' || run.outcome === 'NO_MODEL'
-              ? 'rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900'
-              : 'rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900'
+              ? 'rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs text-rose-900'
+              : 'rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900'
           }
         >
           {run.outcome === 'ANSWERED_NOTHING' ? <strong>This check has not run. </strong> : null}
           {run.reason}
-          {/* Not a dead end. Every wording can be answered by hand in the
-              descriptions below, and the answer is recorded as the auditor's
-              own reading - so a check is never held on the model alone. */}
+          {/* Not a dead end. Every pile can be answered by hand, and the answer
+              is recorded as the auditor's own reading - so a check is never
+              held on the model alone. */}
           {run.outcome === 'ANSWERED_NOTHING' || run.outcome === 'NO_MODEL'
-            ? ' You can answer each description yourself in the list below; your answer is recorded as yours.'
+            ? ' You can answer each pile yourself; your answer is recorded as yours.'
             : null}
         </p>
       ) : null}
-      {/* The second pass, reported as what it is: a refinement of one group
-          while the rest are already answered. It used to run inside the reading
-          above, which meant none of these groups drew until it finished. */}
+      {/* The second pass, reported as what it is: a refinement of one pile
+          while the rest are already answered. */}
       {kinds?.busy ? (
-        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          The groups below are ready. Sorting the private / non-business lines into kinds - that
-          one group will split when it lands, and nothing else changes.
+        <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+          The piles below are ready. The private / non-business lines are being sorted into kinds -
+          that one pile will split when it lands, and nothing else changes.
         </p>
       ) : null}
       {kinds && !kinds.busy && kinds.reason ? (
-        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+        <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
           {kinds.reason} The lines stay under the limb itself, which is where they were before.
         </p>
       ) : null}
 
-      {view.groups.map((group) => (
-        <GroupCard
-          key={group.key}
-          group={group}
-          child={group.parent !== ''}
-          classifying={view.decisions.length === 0}
-          decisions={view.decisions}
-          caseId={caseId}
-          number={number}
-          question={question}
-          ruleLabel={ruleLabel}
-          ruleArticle={ruleArticle}
-          settledBy={settledBy}
-          roles={view.roles ?? NO_ROLES}
-          onChanged={changed}
-        />
-      ))}
+      {open.map((group) => card(group))}
+
+      {open.length === 0 && piles.length > 0 ? (
+        <div className="flex items-center gap-3 rounded-2xl border border-brand-200 bg-brand-50 px-4 py-3.5">
+          <Tick className="h-5 w-5 shrink-0 text-brand-700" />
+          <p className="text-sm text-brand-900">
+            <span className="font-semibold">Nothing left to settle here.</span> A round has to run
+            for what you settled to reach the findings.
+          </p>
+        </div>
+      ) : null}
+
+      {/* Settled piles fold to one line each. Still here, and still open to a
+          different answer: noticing that a pile was agreed too quickly is the
+          kind of thing that happens after it was agreed. */}
+      {settled.length > 0 ? (
+        <section aria-label="Settled here" className="space-y-2 pt-1">
+          <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+            Settled here
+          </p>
+          {settled.map((group) =>
+            reopened.has(group.key) ? (
+              card(group, () => reopen(group.key, false))
+            ) : (
+              <SettledRow
+                key={group.key}
+                group={group}
+                mode={mode}
+                answers={answers}
+                onChange={() => reopen(group.key, true)}
+              />
+            ),
+          )}
+        </section>
+      ) : null}
     </div>
   )
 }
 
-function GroupCard({
-  group, decisions, caseId, number, question, ruleLabel, ruleArticle, settledBy, onChanged,
-  child = false, classifying = false, roles = NO_ROLES,
+/** A tick, drawn rather than typed so it sits on the baseline the same way everywhere. */
+export function Tick({ className = '' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden className={className}>
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  )
+}
+
+/** What the pile was answered as, for the one line a settled pile folds to. */
+function settledAs(group: ReadingGroup, mode: Mode, answers: ReadingAnswer[]): ReadingAnswer {
+  if (group.members.every((member) => member.excludedByAuditor)) {
+    return { value: '', label: 'All taken out', effect: 'Every line was taken out of this decision, with your reason.' }
+  }
+  if (mode === 'classify') {
+    return { value: '', label: 'Confirmed', effect: 'Each account at its own role.' }
+  }
+  if (group.proposed === EXCEPTION_APPLIES.value) return EXCEPTION_APPLIES
+  return (
+    answers.find((answer) => answer.value === group.proposed)
+    ?? { value: '', label: 'Agreed', effect: 'Every reading in it has been agreed.' }
+  )
+}
+
+function SettledRow({
+  group, mode, answers, onChange,
 }: {
   group: ReadingGroup
+  mode: Mode
+  answers: ReadingAnswer[]
+  onChange: () => void
+}) {
+  const answer = settledAs(group, mode, answers)
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-sand-rule bg-white px-4 py-2.5 ${
+        group.parent ? 'ml-6' : ''
+      }`}
+    >
+      <Tick className="h-4 w-4 shrink-0 text-brand-600" />
+      <span className="text-[13px] font-semibold text-slate-900">{group.label}</span>
+      {/* The answer, unless it is the pile's own name - "Ordinary business
+          input: ordinary business input" says one thing twice. */}
+      <span className="text-xs font-semibold text-brand-700">
+        {answer.label.toLowerCase() === group.label.toLowerCase() ? 'Agreed' : answer.label}
+      </span>
+      <span className="min-w-0 flex-1 basis-48 text-xs text-slate-500">
+        {count(group.selected)} {group.selected === 1 ? 'line' : 'lines'}
+        {answer.effect ? ` · ${answer.effect}` : ''}
+      </span>
+      <button
+        type="button"
+        onClick={onChange}
+        className="rounded-lg border border-sand-rule bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-sand-paper"
+      >
+        Change
+      </button>
+    </div>
+  )
+}
+
+/** One description on a pile's face, and how much of the pile it is. */
+interface Quote { text: string; reference: string; lines: number; amount: number }
+
+/** The descriptions that make up most of a pile, largest first. */
+function quotesOf(group: ReadingGroup, accounts: boolean): { shown: Quote[]; more: number } {
+  const live = group.members.filter((member) => !member.excludedByAuditor)
+  const byWording = new Map<string, Quote>()
+  for (const member of live) {
+    const key = accounts ? `${member.reference}|${member.description}` : (member.wordingKey || member.description)
+    const amount = Math.abs(Number(member.amount) || 0)
+    const held = byWording.get(key)
+    if (held) {
+      held.lines += 1
+      held.amount += amount
+    } else {
+      byWording.set(key, { text: member.description, reference: member.reference, lines: 1, amount })
+    }
+  }
+  const all = [...byWording.values()]
+    .filter((quote) => quote.text)
+    .sort((a, b) => b.lines - a.lines || b.amount - a.amount)
+  return { shown: all.slice(0, QUOTED), more: Math.max(0, all.length - QUOTED) }
+}
+
+/**
+ * What the reader said about the pile, in its own words.
+ *
+ * One reason where every description in the pile was given the same one; where
+ * they differ, the reason given for the largest, with the description it was
+ * given about. Never a summary written here: a sentence the reader did not say,
+ * put in its mouth, is the invented basis the platform refuses everywhere.
+ */
+function readerOn(group: ReadingGroup): { text: string; about: string } | null {
+  const live = group.members.filter((member) => !member.excludedByAuditor && member.reason)
+  if (live.length === 0) return null
+  const reasons = new Set(live.map((member) => member.reason))
+  if (reasons.size === 1) return { text: live[0].reason, about: '' }
+  const largest = [...live].sort(
+    (a, b) => Math.abs(Number(b.amount) || 0) - Math.abs(Number(a.amount) || 0),
+  )[0]
+  return { text: largest.reason, about: largest.description }
+}
+
+/** The chip beside a pile's name: what the reader proposed, in a word or two. */
+function proposalOf(
+  group: ReadingGroup, mode: Mode, answers: ReadingAnswer[],
+): { label: string; tone: string } {
+  if (isSettled(group)) {
+    return { label: 'Settled', tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
+  }
+  if (group.key === 'UNREAD') {
+    return { label: 'Waiting for the reader', tone: 'bg-slate-100 text-slate-600 ring-slate-200' }
+  }
+  if (mode === 'classify') {
+    return group.approvable
+      ? { label: 'Proposed', tone: 'bg-sky-50 text-sky-800 ring-sky-200' }
+      : { label: 'The reader could not place these', tone: 'bg-amber-50 text-amber-800 ring-amber-200' }
+  }
+  if (group.proposed === 'UNCLEAR') {
+    return { label: 'The reader could not tell', tone: 'bg-amber-50 text-amber-800 ring-amber-200' }
+  }
+  if (group.proposed === EXCEPTION_APPLIES.value) {
+    return { label: 'Proposed: an exception applies', tone: 'bg-sky-50 text-sky-800 ring-sky-200' }
+  }
+  const named = answers.find((answer) => answer.value === group.proposed)
+  if (named) return { label: `Proposed: ${named.label.toLowerCase()}`, tone: 'bg-sky-50 text-sky-800 ring-sky-200' }
+  return { label: 'Read in more than one way', tone: 'bg-slate-100 text-slate-600 ring-slate-200' }
+}
+
+/** One answer, as a button that says what it does. */
+function AnswerButton({
+  label, effect, lead, proposed = false, busy = false, disabled = false, onClick,
+}: {
+  label: string
+  effect: string
+  /** Drawn as the one to press: the reader's proposal, or the only way on. */
+  lead: boolean
+  /** Marked as what the reader proposed. */
+  proposed?: boolean
+  busy?: boolean
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled || busy}
+      onClick={onClick}
+      className={`flex min-h-[52px] min-w-0 flex-1 basis-[150px] flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
+        lead
+          ? 'border border-slate-900 bg-slate-900 text-white hover:bg-slate-800'
+          : 'border border-slate-300 bg-white text-slate-900 hover:border-slate-400 hover:bg-slate-50'
+      }`}
+    >
+      <span className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold">
+        {busy ? 'Recording…' : label}
+        {proposed ? (
+          <span
+            className={`rounded-full px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase ${
+              lead ? 'border border-white/40 bg-white/15' : 'border border-sky-200 bg-sky-50 text-sky-800'
+            }`}
+          >
+            Proposed
+          </span>
+        ) : null}
+      </span>
+      <span className={`text-[11px] leading-snug ${lead ? 'text-white/80' : 'text-slate-500'}`}>
+        {effect}
+      </span>
+    </button>
+  )
+}
+
+function PileCard({
+  group, mode, answers, decisions, caseId, number, question, ruleLabel, ruleArticle, settledBy,
+  onChanged, child = false, roles = NO_ROLES, onCollapse,
+}: {
+  group: ReadingGroup
+  mode: Mode
+  answers: ReadingAnswer[]
   decisions: string[]
   caseId: string
   number: string
@@ -396,116 +662,395 @@ function GroupCard({
    *  so a request for evidence names the document the check named rather than
    *  opening a list of every kind the platform knows. */
   settledBy: DocumentKindOption[]
-
-  /** What the rule is about, for the subject of an ask raised over this group. */
+  /** What the rule is about, for the subject of an ask raised over this pile. */
   ruleLabel: string
   /** The article the schedule records against the rule. */
   ruleArticle: string
   onChanged: () => void
-  /** Whether this question classifies rather than finds. See {@link CLASSIFYING}. */
-  classifying?: boolean
   /** One of the kinds a limb divides into, rather than a population of its
-   *  own. Indented under the heading it divides, and drawn a shade quieter,
-   *  because the limb is the argument and the kind is the shape of it. */
+   *  own. Indented under the pile it divides, because the limb is the argument
+   *  and the kind is the shape of it. */
   child?: boolean
+  /** Where a settled pile was opened again to change it: folds it back. */
+  onCollapse?: () => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [rows, setRows] = useState(false)
   const [all, setAll] = useState(false)
-  /* A group every one of whose readings the auditor has agreed is finished, and
-     has to stop saying it is waiting for them.
+  const [asking, setAsking] = useState(false)
+  const [more, setMore] = useState(false)
+  /** An answer of the auditor's own, pressed and not yet recorded. */
+  const [pending, setPending] = useState<ReadingAnswer | null>(null)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [said, setSaid] = useState<string | null>(null)
 
-     The chip is otherwise the group's *kind* - what sort of population it is -
-     which does not change when somebody settles it. So an auditor who confirmed
-     twenty accounts watched the card redraw exactly as before, chip reading
-     "Ready to confirm" over work they had just done, and reasonably concluded
-     the button had not worked. */
-  const finished = group.total > 0 && group.settled >= group.total
-  const kind = finished
-    ? SETTLED
-    : (classifying ? CLASSIFYING[group.kind] : undefined) ?? KINDS[group.kind] ?? KINDS.UNSETTLED
-  const rows = all ? group.members : group.members.slice(0, SHOWN)
+  const accounts = mode === 'classify'
+  const noun = accounts ? 'account' : 'line'
+  const plural = (n: number) => `${count(n)} ${noun}${n === 1 ? '' : 's'}`
+  const covered = group.selected
+  const chip = proposalOf(group, mode, answers)
+  const quotes = useMemo(() => quotesOf(group, accounts), [group, accounts])
+  const reader = readerOn(group)
+  const taxed = Number(group.tax) > 0
+  const shown = all ? group.members : group.members.slice(0, SHOWN)
+  /* A pile, drawn as one: the offset sheets say "more than one of these" before
+     the count does. Only where it is more than one. */
+  const stacked = !child && group.selected > 1
+
+  /* The reader's proposal, or the rows an answer is about. A rescued pile's
+     reading is not one of the three answers, so agreeing it is a button of
+     its own; a pile read in more than one way has nothing to agree with. */
+  const offered: ReadingAnswer[] = group.proposed === EXCEPTION_APPLIES.value
+    ? [EXCEPTION_APPLIES, ...answers]
+    : answers
+
+  const answer = async (value: string, note = '') => {
+    setBusy(value)
+    setError(null)
+    setSaid(null)
+    try {
+      const done = await investigationApi.answerGroup(
+        caseId, number, question, group.key,
+        value === group.proposed ? 'AGREE' : value, note,
+      )
+      const parts = []
+      if (done.agreed) parts.push(`${count(done.agreed)} reading${done.agreed === 1 ? '' : 's'} agreed`)
+      if (done.answered) parts.push(`${count(done.answered)} answered as yours`)
+      if (done.unread) parts.push(`${count(done.unread)} not read yet, so nothing to agree`)
+      setSaid(parts.length ? `${parts.join(', ')}.` : 'Nothing needed recording.')
+      setPending(null)
+      setReason('')
+      onChanged()
+      onCollapse?.()
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not record that answer.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const approve = async () => {
+    setBusy('APPROVE')
+    setError(null)
+    setSaid(null)
+    try {
+      const done = await investigationApi.approveGroup(caseId, number, question, group.key)
+      setSaid(
+        `${count(done.confirmed)} account${done.confirmed === 1 ? '' : 's'} confirmed`
+        + (done.unplaced > 0 ? `; ${count(done.unplaced)} had no role to confirm and stay unclassified` : '')
+        + (done.withheld > 0 ? `; ${count(done.withheld)} you had taken out were left alone` : '')
+        + '.',
+      )
+      onChanged()
+      onCollapse?.()
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not confirm those accounts.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const askButton = (
+    <AnswerButton
+      label="Ask the taxpayer"
+      effect={`Goes in the next letter, naming these ${noun}s`}
+      lead={false}
+      onClick={() => setAsking((was) => !was)}
+    />
+  )
 
   return (
-    <section
-      className={`overflow-hidden rounded-lg border bg-white ${
-        child ? 'ml-5 border-slate-200/70' : 'border-slate-200'
+    <article
+      className={`flex flex-col gap-3 rounded-2xl border border-sand-rule bg-white px-5 py-4 ${
+        child ? 'ml-6' : ''
+      } ${
+        stacked
+          ? 'mr-2.5 mb-2.5 shadow-[5px_5px_0_-1px_#faf6f0,5px_5px_0_0_#e7d9c6,10px_10px_0_-1px_#faf6f0,10px_10px_0_0_#e7d9c6]'
+          : ''
       }`}
     >
-      <header className="px-4 py-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-sm font-medium text-slate-900">{group.label}</span>
-            <Chip label={kind.label} tone={kind.tone} />
-            {/* The provision, where the group is one. Never inferred: a
-                heading with an article beside it that nobody transcribed is
-                the fabricated citation the platform refuses everywhere. */}
+      <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base leading-snug font-semibold text-slate-900">{group.label}</h3>
+            <Chip label={chip.label} tone={chip.tone} />
+            {/* The provision, where the pile is one. Never inferred: a heading
+                with an article beside it that nobody transcribed is the
+                fabricated citation the platform refuses everywhere. */}
             {group.citation ? (
               <Chip label={group.citation} tone="bg-brand-50 text-brand-700 ring-brand-200" />
             ) : null}
           </div>
-          <div className="flex items-baseline gap-3 text-xs whitespace-nowrap text-slate-500">
-            <span>
-              {group.excluded > 0
-                ? `${group.selected} of ${group.total} transaction(s)`
-                : `${group.total} transaction(s)`}
-            </span>
+          <p className="text-xs text-slate-500">
+            {group.excluded > 0 ? `${count(group.selected)} of ${plural(group.total)}` : plural(group.total)}
             {/* How many arguments this is, as distinct from how many rows.
                 Forty transactions carrying one wording were settled by a
-                single reading, and reviewing the group is reviewing it. */}
-            {group.wordings > 0 ? <span>{group.wordings} description(s)</span> : null}
-            <span className="font-mono tabular-nums text-slate-700">{sar(group.amount)}</span>
-          </div>
-        </div>
-
-        {/* What would empty this group, in the provision's own terms. A count
-            under a heading reads as a finding unless something says otherwise,
-            and this is the sentence that says otherwise. */}
-        {group.exception ? (
-          <p className="mt-1.5 border-l-2 border-sky-200 pl-2.5 text-[11px] leading-relaxed text-sky-900">
-            Unless: {group.exception}
+                single reading, and reviewing the pile is reviewing it. */}
+            {!accounts && group.wordings > 0
+              ? ` · ${count(group.wordings)} description${group.wordings === 1 ? '' : 's'}`
+              : ''}
+            {taxed ? ` · SAR ${sar(group.amount)} net` : ''}
           </p>
-        ) : null}
+        </div>
+        <div className="shrink-0 text-right">
+          <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+            {taxed ? 'VAT' : accounts ? 'Moved this period' : 'Amount'}
+          </p>
+          <p className="mt-0.5 font-mono text-xl font-semibold text-slate-900 tabular-nums">
+            SAR {sar(taxed ? group.tax : group.amount)}
+          </p>
+        </div>
+      </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setOpen((was) => !was)}
-            className="font-medium text-brand-700 hover:text-brand-900"
-          >
-            {open ? 'Hide the transactions' : `Show the ${group.total} transaction(s)`}
-          </button>
-          {group.excluded > 0 ? (
-            <span className="text-slate-500">
-              {group.excluded} taken out of this decision by you
+      {/* What would empty this pile, in the provision's own terms. A count
+          under a heading reads as a finding unless something says otherwise,
+          and this is the sentence that says otherwise. */}
+      {group.exception ? (
+        <p className="border-l-2 border-sky-200 pl-2.5 text-xs leading-relaxed text-sky-900">
+          Unless: {group.exception}
+        </p>
+      ) : null}
+
+      {/* The file's own words, as the file wrote them. What put these lines in
+          one pile, and the thing an auditor recognises first. */}
+      {quotes.shown.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {quotes.shown.map((quote) => (
+            <span
+              key={`${quote.reference}|${quote.text}`}
+              className="inline-flex max-w-full flex-col gap-px rounded-xl border border-sand-rule bg-sand-paper px-3 py-1.5"
+            >
+              <span dir={RTL.test(quote.text) ? 'rtl' : 'ltr'} className="text-sm leading-relaxed text-slate-900">
+                {quote.text}
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {/* An account's name already carries its code. */}
+                {accounts ? `SAR ${sar(quote.amount)}` : `${plural(quote.lines)} · SAR ${sar(quote.amount)}`}
+              </span>
+            </span>
+          ))}
+          {quotes.more > 0 ? (
+            <span className="self-center text-xs text-slate-500">
+              and {count(quotes.more)} more {accounts ? 'account' : 'description'}
+              {quotes.more === 1 ? '' : 's'}
             </span>
           ) : null}
         </div>
+      ) : null}
 
-        {/* What the auditor has decided across this population, as they do it.
-            A group of twelve where eight are confirmed, two cleared, one asked
-            about and one still unsettled is four different states of work, and
-            the header is where somebody looking for what is left reads it. */}
-        {group.answered > 0 ? (
-          <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
-            {VERDICTS.filter((verdict) => group.tally[verdict.key]).map((verdict) => (
-              <span key={verdict.key}>
-                <span className="font-medium text-slate-800">{group.tally[verdict.key]}</span>{' '}
-                {verdict.label.toLowerCase()}
+      {reader ? (
+        <p className="max-w-[78ch] text-[13px] leading-relaxed text-slate-700">
+          <span className="font-semibold text-slate-900">The reader{reader.about ? ', on ' : ': '}</span>
+          {reader.about ? (
+            <>
+              <span dir={RTL.test(reader.about) ? 'rtl' : 'ltr'} className="font-medium text-slate-900">
+                {reader.about}
               </span>
-            ))}
-            {group.answered < group.total ? (
-              <span className="text-slate-400">{group.total - group.answered} not yet answered</span>
-            ) : null}
+              <span className="font-semibold text-slate-900">: </span>
+            </>
+          ) : null}
+          {reader.text}
+        </p>
+      ) : group.key === 'UNREAD' ? (
+        <p className="text-[13px] leading-relaxed text-slate-600">
+          Nothing has read these yet. The reader starts on its own when this tab opens; you can also
+          answer the pile yourself, and your answer is recorded as yours.
+        </p>
+      ) : null}
+
+      {/* The answers, each saying what it does. The one the reader proposed is
+          the one drawn to be pressed, and pressing it agrees the pile as it
+          stands; any other is the auditor's own answer on every description
+          the reader put another way, and asks first. */}
+      {mode === 'answer' && covered > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {offered.map((option) => (
+            <AnswerButton
+              key={option.value}
+              label={option.label}
+              effect={option.effect}
+              lead={option.value === group.proposed}
+              proposed={option.value === group.proposed}
+              busy={busy === option.value}
+              disabled={busy !== null}
+              onClick={() =>
+                option.value === group.proposed ? void answer(option.value) : setPending(option)
+              }
+            />
+          ))}
+          {askButton}
+        </div>
+      ) : null}
+
+      {mode === 'classify' && covered > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {group.approvable ? (
+            <AnswerButton
+              label={covered === 1 ? 'Confirm' : `Confirm all ${count(covered)}`}
+              effect="Each account at the role shown; the comparisons that read them can run"
+              lead
+              proposed
+              busy={busy === 'APPROVE'}
+              disabled={busy !== null}
+              onClick={() => void approve()}
+            />
+          ) : (
+            <AnswerButton
+              label={covered === 1 ? 'Choose a role' : 'Choose a role for each'}
+              effect="Opens the accounts; each moves to the group its role files it under"
+              lead
+              onClick={() => setRows(true)}
+            />
+          )}
+          {askButton}
+        </div>
+      ) : null}
+
+      {/* Rule 22's piles are read and agreed by a panel of their own, below;
+          what is taken here is the decision over the population. */}
+      {mode === 'service' && covered > 0 ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">{askButton}</div>
+          {group.decidable ? (
+            <DecisionBar
+              group={group}
+              decisions={decisions}
+              caseId={caseId}
+              number={number}
+              question={question}
+              onChanged={onChanged}
+            />
+          ) : null}
+          <p className="text-[11px] text-slate-500">
+            Each description is agreed under &ldquo;Every description, one at a time&rdquo; below.
           </p>
-        ) : null}
+        </div>
+      ) : null}
 
-        <Decided group={group} />
-      </header>
+      {pending ? (
+        <div className="rounded-xl border border-slate-300 bg-sand-paper px-4 py-3">
+          <p className="text-[13px] text-slate-900">
+            Record <span className="font-semibold">&ldquo;{pending.label}&rdquo;</span> for the{' '}
+            {group.wordings > 1 ? `${count(group.wordings)} descriptions` : 'description'} in this pile?
+          </p>
+          <p className="mt-0.5 text-xs text-slate-600">
+            {pending.effect} It is recorded as your answer in place of the reader&rsquo;s, and the
+            lines move to the pile that answer files them under.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <input
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="Why, for the record (optional)"
+              className="min-w-0 flex-1 basis-56 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            />
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void answer(pending.value, reason.trim())}
+              className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50"
+            >
+              {busy ? 'Recording…' : 'Record it'}
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => { setPending(null); setReason('') }}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
 
-      {open ? (
-        <div className="border-t border-slate-100">
+      {asking ? (
+        <AskBar
+          group={group}
+          ruleLabel={ruleLabel}
+          ruleArticle={ruleArticle}
+          settledBy={settledBy}
+          caseId={caseId}
+          onAsked={onChanged}
+        />
+      ) : null}
+
+      {said ? <p className="text-xs text-brand-800">{said}</p> : null}
+      {error ? <Notice tone="warn">{error}</Notice> : null}
+
+      <Decided group={group} />
+
+      {/* What the auditor decided row by row, where they worked it that way. A
+          pile of twelve where eight are confirmed, two cleared, one asked
+          about and one still open is four different states of work. */}
+      {group.answered > 0 ? (
+        <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
+          {VERDICTS.filter((verdict) => group.tally[verdict.key]).map((verdict) => (
+            <span key={verdict.key}>
+              <span className="font-medium text-slate-800">{group.tally[verdict.key]}</span>{' '}
+              {verdict.label.toLowerCase()}
+            </span>
+          ))}
+          {group.answered < group.total ? (
+            <span className="text-slate-400">{group.total - group.answered} not yet answered row by row</span>
+          ) : null}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-sand-soft pt-2.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <button
+            type="button"
+            onClick={() => setRows((was) => !was)}
+            aria-expanded={rows}
+            className="text-xs font-semibold text-brand-700 hover:text-brand-900"
+          >
+            {rows ? `Hide the ${noun}s` : group.total === 1 ? `See the ${noun}` : `See the ${count(group.total)} ${noun}s`}
+          </button>
+          {/* The decision over the population, which is a second act: what the
+              reading says is the pile, what to do about it is this. Folded,
+              because most piles are settled by their answer alone. */}
+          {mode === 'answer' && group.decidable && decisions.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setMore((was) => !was)}
+              aria-expanded={more}
+              className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              {more ? 'Hide the decisions' : 'Record a decision over this pile'}
+            </button>
+          ) : null}
+          {onCollapse ? (
+            <button type="button" onClick={onCollapse} className="text-xs font-semibold text-slate-600 hover:text-slate-900">
+              Fold it away
+            </button>
+          ) : null}
+        </div>
+        <span className="text-[11px] text-slate-400">
+          {group.excluded > 0
+            ? `${count(group.excluded)} taken out by you; an answer covers the ${plural(group.selected)} still in it`
+            : accounts
+              ? 'Changing a role moves the account to that role’s group'
+              : 'Take a line out first if the answer is not about it'}
+        </span>
+      </div>
+
+      {more ? (
+        <DecisionBar
+          group={group}
+          decisions={decisions}
+          caseId={caseId}
+          number={number}
+          question={question}
+          onChanged={onChanged}
+        />
+      ) : null}
+
+      {rows ? (
+        <div className="overflow-x-auto rounded-xl border border-sand-rule">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50/70 text-[11px] text-slate-500">
+            <thead className="bg-sand-paper text-[11px] text-slate-500">
               <tr>
                 <th className="w-8 px-3 py-1.5 font-medium"><span className="sr-only">In</span></th>
                 <th className="px-2 py-1.5 font-medium">Reference</th>
@@ -516,8 +1061,8 @@ function GroupCard({
                 <th className="w-20 px-2 py-1.5"><span className="sr-only">Take out</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((member, index) => (
+            <tbody className="divide-y divide-sand-soft">
+              {shown.map((member: GroupMember, index: number) => (
                 <Row
                   key={member.rowId ?? `${group.key}-${index}`}
                   member={member}
@@ -535,66 +1080,14 @@ function GroupCard({
             <button
               type="button"
               onClick={() => setAll((was) => !was)}
-              className="w-full border-t border-slate-100 px-3 py-1.5 text-[11px] font-medium text-brand-700 hover:bg-slate-50"
+              className="w-full border-t border-sand-soft px-3 py-1.5 text-[11px] font-medium text-brand-700 hover:bg-sand-paper"
             >
-              {all
-                ? 'Show fewer'
-                : `Show the remaining ${group.members.length - SHOWN} transaction(s)`}
+              {all ? 'Show fewer' : `Show the remaining ${count(group.members.length - SHOWN)}`}
             </button>
           ) : null}
         </div>
       ) : null}
-
-      {/* One bar or the other, never both, and on most groups neither.
-          Approval settles what a population is; a decision says what to do about
-          one. The classification offers only the first - it alleges nothing about
-          the taxpayer, so there is no finding to confirm - and the rules offer
-          only the second. A group nobody could place gets neither: there is
-          nothing to confirm about rows the criteria never reached, and nothing to
-          do about rows nobody has read except read them. */}
-      {group.approvable ? (
-        <ApproveBar
-          group={group}
-          caseId={caseId}
-          number={number}
-          question={question}
-          onChanged={onChanged}
-        />
-      ) : group.decidable ? (
-        <DecisionBar
-          group={group}
-          decisions={decisions}
-          caseId={caseId}
-          number={number}
-          question={question}
-          onChanged={onChanged}
-        />
-      ) : null}
-
-      {/* On every population, including the ordinary one.
-
-          It used to be withheld there, on the reasoning that nothing is in
-          question about rows a provision does not reach. What that missed is
-          that the ordinary group is still a population an auditor asks about -
-          and on the classification card it is the *only* kind there is, so
-          every group on it had no ask control of its own. The one left was the
-          rule's, at the foot of the card, which knows the rule's name and
-          nothing else: an auditor looking at three named accounts got a
-          request that said "trial balance readings and classification" and
-          named none of them.
-
-          The cost it was avoiding is small and already paid: ORDINARY is one
-          group per question, not one per row, and the bar is `compact` - two
-          buttons until one is pressed. */}
-      <AskBar
-        group={group}
-        ruleLabel={ruleLabel}
-        ruleArticle={ruleArticle}
-        settledBy={settledBy}
-        caseId={caseId}
-        onAsked={onChanged}
-      />
-    </section>
+    </article>
   )
 }
 
@@ -953,125 +1446,6 @@ function byGroup(roles: RoleChoice[]): [string, RoleChoice[]][] {
 }
 
 /**
- * Every account under one group confirmed at once, at the role its reading names.
- *
- * The classification's only action. It is not a decision in the sense the bar
- * below means - nothing is found and nothing is disallowed - so it asks a
- * different question and reports a different thing: an auditor who approves
- * twenty accounts and is told fourteen has to be able to tell whether six
- * repeated a naming already settled or six could not be placed.
- *
- * The role is each account's, never the group's. That is enforced on the server,
- * and this bar could not send one if it wanted to, which is the point.
- */
-function ApproveBar({
-  group, caseId, number, question, onChanged,
-}: {
-  group: ReadingGroup
-  caseId: string
-  number: string
-  question: string
-  onChanged: () => void
-}) {
-  const [busy, setBusy] = useState(false)
-  const [asking, setAsking] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<GroupApproved | null>(null)
-  const covered = group.excluded > 0 ? group.selected : group.total
-  /* Nothing left to confirm. The button used to stay, reading "Confirm these 6
-     account(s)" over six accounts already confirmed, so pressing it again
-     reported "6 confirmed from 0 distinct naming(s)" - which is what re-doing
-     settled work looks like from the inside, and reads as a failure. */
-  const finished = group.total > 0 && group.settled >= group.total
-
-  const approve = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      setDone(await investigationApi.approveGroup(caseId, number, question, group.key))
-      setAsking(false)
-      onChanged()
-    } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : 'Could not confirm those accounts.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="border-t border-slate-100 bg-slate-50/50 px-4 py-3">
-      {asking ? (
-        <div className="rounded-md border border-slate-300 bg-white px-3 py-2">
-          <p className="text-xs text-slate-800">
-            Confirm all {covered} account(s) in this group, each at the purpose its own reading
-            names?
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            Every comparison that reads these accounts will sum them from here on, and a round has
-            to run for that to reach the findings. Any one of them can be changed afterwards.
-          </p>
-          <div className="mt-2 flex gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void approve()}
-              className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
-            >
-              {busy ? 'Confirming…' : `Yes, all ${covered}`}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setAsking(false)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : finished ? (
-        <p className="text-xs font-medium text-emerald-800">
-          All {group.total} account(s) in this group are confirmed. Every comparison that reads them
-          sums them from here on; run a round to carry that into the findings.
-        </p>
-      ) : (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => { setError(null); setDone(null); setAsking(true) }}
-          className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
-        >
-          Confirm these {covered} account(s)
-        </button>
-      )}
-
-      {/* What it did, in the four counts rather than one. Six of twenty missing
-          is three different things to do next depending on which of them it
-          was. */}
-      {done ? (
-        <p className="mt-1.5 text-[11px] text-slate-600">
-          {done.confirmed} account(s) confirmed
-          {done.agreed !== done.confirmed ? ` from ${done.agreed} distinct naming(s)` : ''}.
-          {done.unplaced > 0
-            ? ` ${done.unplaced} had no purpose to confirm and stay unclassified.`
-            : ''}
-          {done.withheld > 0 ? ` ${done.withheld} you had taken out were left alone.` : ''}
-        </p>
-      ) : null}
-
-      {finished ? null : (
-        <p className="mt-1.5 text-[11px] text-slate-500">
-          {group.excluded > 0
-            ? `This covers the ${group.selected} account(s) still selected.`
-            : `This covers all ${group.total} account(s).`}
-        </p>
-      )}
-      {error ? <Notice tone="warn">{error}</Notice> : null}
-    </div>
-  )
-}
-
-/**
  * Asking the taxpayer about one population, from where the auditor is looking.
  *
  * The gap this closes: an auditor who confirmed twelve purchases as gifts had
@@ -1128,7 +1502,7 @@ function AskBar({
   )
 
   return (
-    <div className="border-t border-slate-100 bg-white px-4 py-3">
+    <div className="rounded-xl border border-sand-rule bg-sand-paper/60 px-4 py-3">
       <p className="mb-1.5 text-[11px] text-slate-500">
         Joins the case&rsquo;s one pending request and leaves in the next letter, with every other
         ask on this case.
@@ -1199,7 +1573,7 @@ function DecisionBar({
   }
 
   return (
-    <div className="border-t border-slate-100 bg-slate-50/50 px-4 py-3">
+    <div className="rounded-xl border border-sand-rule bg-sand-paper/60 px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={note}

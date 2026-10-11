@@ -2405,6 +2405,16 @@ export interface ReadingRule {
    *  reading is the whole rule - said out loud rather than left for an auditor
    *  to discover that a green card covered one of three tests. */
   caveat: string
+  /** Which part of the file the card is about, in the words an auditor would
+   *  use - the books, purchases, the bank, imports. What the Readings tab
+   *  lists its work under. */
+  area: string
+  /** What the card asks, in a plain clause. The title is what a request and a
+   *  letter call the check; this is what the screen lists it as. */
+  heading: string
+  /** What the auditor is asked to do here and what it is for, without the
+   *  schedule's vocabulary. The schedule's own text is still carried above. */
+  summary: string
   /** Every document its questions name, together. The ask at the foot of the
    *  card is about the rule rather than one of its populations, so what would
    *  settle it is what would settle any of them. */
@@ -2899,6 +2909,12 @@ export interface GroupMember {
    *  auditor has confirmed it. Empty on every other question. */
   role: string
   roleConfirmed: boolean
+  /** What the reading behind this row answered - ENGAGES, NOT_ENGAGED,
+   *  EXCLUDED or UNCLEAR - and empty where nothing has read it. */
+  label: string
+  /** Whether an auditor has agreed that reading. Per row, so a group with a
+   *  row taken out is settled once the rows still in it are. */
+  settled: boolean
 }
 
 /** One role an account can be given, and the group that files it under. */
@@ -2932,6 +2948,11 @@ export interface ReadingGroup {
    * waiting for somebody to confirm it.
    */
   settled: number
+  /** The one answer every reading under the group gave, where they all gave the
+   *  same one: what agreeing with the group agrees to. Empty where they differ
+   *  or nothing has read them - then there is nothing to agree with, only an
+   *  answer of the auditor's own. */
+  proposed: string
   key: string
   label: string
   /** ENGAGED, RESCUED, ORDINARY or UNSETTLED. What the auditor is looking at,
@@ -3000,6 +3021,17 @@ export interface ReadingGroups {
   /** The chart of accounts only: every role an account can be given, in the
    *  order of the groups they file it under. What a row's picker offers. */
   roles?: RoleChoice[]
+}
+
+/** What answering one group did, description by description. */
+export interface GroupAnswered {
+  group: string
+  /** Readings agreed as they stood. */
+  agreed: number
+  /** Descriptions given the auditor's own answer. */
+  answered: number
+  /** Descriptions nothing had read, where the answer was to agree with it. */
+  unread: number
 }
 
 export interface GroupDecisionResult {
@@ -3277,6 +3309,35 @@ export interface ImportSupplier {
   reading: { label: string; standing: string; reason: string; confirmed: boolean } | null
 }
 
+/**
+ * Suppliers whose lines state the same things and whom the reader read the same
+ * way. Every part of it is a fact the lines state or a reading already held: a
+ * stated country is shown as stated, never judged home or abroad.
+ */
+export interface SupplierPile {
+  key: string
+  /** ALL: every line charged VAT. NONE: none did. SOME: the rest. */
+  vat: 'ALL' | 'NONE' | 'SOME'
+  /** Currencies stated other than the riyal, with the lines stating each. */
+  foreignCurrencies: SupplierCount[]
+  localCurrencyLines: number
+  countries: SupplierCount[]
+  /** Whether anything in the lines differs from a supplier at home charging the
+   *  Kingdom's VAT: a fact about the lines, not a finding about the supplier. */
+  lookCloser: boolean
+  /** The reading every supplier in it carries, or empty where none was read. */
+  label: string
+  /** Whether an auditor has agreed every supplier in it. */
+  confirmed: boolean
+  /** Supplier keys, largest first. */
+  suppliers: string[]
+  lines: number
+  charging: number
+  net: string
+  vatCharged: string
+  largest: { name: string; net: string }
+}
+
 /** The suppliers screen: every supplier, and how much is settled. */
 export interface ImportSuppliersView {
   suppliers: ImportSupplier[]
@@ -3286,6 +3347,8 @@ export interface ImportSuppliersView {
   /** Customs declaration lines on the case; none means nothing is matched. */
   declarations: number
   answers: { value: string; label: string; effect: string }[]
+  /** The suppliers, piled by what their lines state and how they were read. */
+  piles: SupplierPile[]
   outcome?: { read: number; outstanding?: number; reason: string }
   changed?: number
 }

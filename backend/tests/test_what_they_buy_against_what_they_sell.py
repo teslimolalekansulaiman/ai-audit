@@ -434,15 +434,12 @@ class TestTheScreenAndTheRoutes:
         got = await client.get(f"/api/cases/{case_id}/investigation/readings")
         rules = {rule["number"]: rule for rule in got.json()["rules"]}
         assert len(rules["24"]["questions"]) == 3
-        # Two on rule 15: one question, put to the purchase register and to the
-        # chart of accounts. The books name places the money landed that no
-        # register lists, and an account called "gifts to customers" answers
-        # the Article 50 question as directly as any purchase line does.
-        assert len(rules["15"]["questions"]) == 2
-        assert {asking["population_key"] for asking in rules["15"]["questions"]} == {
-            "PURCHASES",
-            "LEDGER_ACCOUNTS",
-        }
+        # One on rule 15, put to the purchase register. The chart of accounts
+        # is read once, on the trial balance card, where an account holding
+        # restricted expenditure or gifts has a group of its own - asking the
+        # same names again here was two readings of one account that could
+        # disagree.
+        assert [asking["population_key"] for asking in rules["15"]["questions"]] == ["PURCHASES"]
 
     async def test_each_question_names_the_rows_it_reads(self, client, case_id):
         got = await client.get(f"/api/cases/{case_id}/investigation/readings")

@@ -495,6 +495,16 @@ class ReadingRuleOut(Model):
     #: reading is the whole rule - said out loud rather than left for an
     #: auditor to discover that a green card covered one of three tests.
     caveat: str = ""
+    #: Which part of the file the card is about, in the words an auditor would
+    #: use: the books, purchases, the bank, imports. What the Readings tab lists
+    #: its work under.
+    area: str = ""
+    #: What the card asks, in a plain clause. The title is what a request and a
+    #: letter call the check; this is what the screen lists it as.
+    heading: str = ""
+    #: What the auditor is asked to do here and what it is for, without the
+    #: schedule's vocabulary. The schedule's text is still carried above.
+    summary: str = ""
     #: Every document its questions name, together. The ask at the foot of the
     #: card is about the rule rather than about one of its populations, so what
     #: would settle it is what would settle any of them.
@@ -4008,6 +4018,13 @@ class GroupMemberOut(Model):
     #: transaction and has no role.
     role: str = ""
     role_confirmed: bool = False
+    #: What the reading behind this row answered - ENGAGES, NOT_ENGAGED,
+    #: EXCLUDED or UNCLEAR - and empty where nothing has read it.
+    label: str = ""
+    #: Whether an auditor has agreed that reading. Per row, so a group with a
+    #: row taken out is settled once the rows still in it are - the group's own
+    #: count includes the row the auditor removed.
+    settled: bool = False
 
 
 class RoleChoiceOut(Model):
@@ -4075,6 +4092,11 @@ class ReadingGroupOut(Model):
     #: the group is settled however it was settled, and it is what lets a group
     #: that has been confirmed stop drawing as one that is waiting.
     settled: int = 0
+    #: The one answer every reading under the group gave, where they all gave
+    #: the same one: what agreeing with the group would agree to. Empty where
+    #: they differ or nothing has read them, and then there is nothing to agree
+    #: with - only an answer of the auditor's own.
+    proposed: str = ""
     #: How many distinct descriptions the population is made of - whether forty
     #: rows are forty arguments or one reading applied forty times.
     wordings: int = 0
@@ -4119,6 +4141,35 @@ class ReadingGroupsOut(Model):
     #: The chart of accounts only: every role an account can be given, in the
     #: order of the groups they file it under. What a row's picker offers.
     roles: list[RoleChoiceOut] = []
+
+
+class GroupAnswerBody(Model):
+    """One answer for every description under a group."""
+
+    #: AGREE, to agree the readings as they stand; or ENGAGES, NOT_ENGAGED or
+    #: UNCLEAR, the auditor's own answer for each of them.
+    answer: str
+    #: Why, where the answer is the auditor's own. Kept on each reading it
+    #: writes, as the per-description answer keeps it.
+    reason: str = ""
+
+
+class GroupAnsweredOut(Model):
+    """What answering one group did, description by description.
+
+    Counted apart, because they are different acts: a reading agreed as the
+    reader proposed it, and one the auditor answered differently, are both
+    settled and only the second is a disagreement with the reader.
+    """
+
+    group: str
+    #: Readings agreed as they stood.
+    agreed: int = 0
+    #: Descriptions given the auditor's own answer.
+    answered: int = 0
+    #: Descriptions nothing has read, where the answer was to agree: there was
+    #: no reading to agree with, and nothing was written for them.
+    unread: int = 0
 
 
 class GroupApprovedOut(Model):

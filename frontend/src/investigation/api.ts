@@ -10,6 +10,7 @@ import type {
   ActivityProfilesRead,
   CounterpartiesView,
   FindingsPage,
+  GroupAnswered,
   GroupApproved,
   GroupDecisionResult,
   GroupsResult,
@@ -475,6 +476,22 @@ export const investigationApi = {
   },
 
   /**
+   * One answer for a pile of suppliers, recorded for each as the auditor's own.
+   * A supplier whose reading already says it is agreed rather than rewritten.
+   */
+  answerImportSuppliers(
+    caseId: string,
+    keys: string[],
+    label: string,
+    reason = '',
+  ): Promise<ImportSuppliersView> {
+    return request(`/cases/${caseId}/investigation/imports/suppliers/answers`, {
+      method: 'POST',
+      body: JSON.stringify({ keys, label, reason }),
+    })
+  },
+
+  /**
    * Records what the auditor settled, and remembers it for this taxpayer.
    *
    * Keyed by account code. Remembered against the account's name too, so the
@@ -709,6 +726,24 @@ export const investigationApi = {
       `/cases/${caseId}/investigation/readings/${number}/${key}`
       + `/groups/${encodeURIComponent(groupKey)}/decision`,
       { method: 'POST', body: JSON.stringify({ decision, note }) },
+    )
+  },
+
+  /**
+   * One answer for every description under a group.
+   *
+   * AGREE agrees each reading as it stands; ENGAGES, NOT_ENGAGED or UNCLEAR is
+   * the auditor's own answer, written on each description the reading put
+   * another way. The same two acts the per-description panel performs, once.
+   */
+  answerGroup(
+    caseId: string, number: string, key: string, groupKey: string,
+    answer: string, reason = '',
+  ): Promise<GroupAnswered> {
+    return request(
+      `/cases/${caseId}/investigation/readings/${number}/${key}`
+      + `/groups/${encodeURIComponent(groupKey)}/answer`,
+      { method: 'POST', body: JSON.stringify({ answer, reason }) },
     )
   },
 

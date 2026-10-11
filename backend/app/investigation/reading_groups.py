@@ -160,6 +160,11 @@ class Member:
     #: had just confirmed drew exactly as it had before they pressed the button,
     #: chip and all - "Ready to confirm", over work that was finished.
     settled: bool = False
+    #: What the reading behind this row answered - ENGAGES, NOT_ENGAGED,
+    #: EXCLUDED or UNCLEAR - and empty where nothing has read it. What a group is
+    #: proposed as is read off these, so a screen offering "agree" knows which
+    #: answer it would be agreeing to.
+    label: str = ""
 
     @property
     def selected(self) -> bool:
@@ -464,7 +469,11 @@ def assemble(
         # Whether the reading behind this row has been agreed. Read here, where
         # the reading is already in hand, rather than looked up again by
         # whatever draws the group.
-        member = replace(member, settled=bool(getattr(reading, "confirmed", False)))
+        member = replace(
+            member,
+            settled=bool(getattr(reading, "confirmed", False)),
+            label=_answered(reading),
+        )
         placed = (
             member
             if override is None
@@ -593,6 +602,27 @@ def _citation_for(key: str) -> str:
     return f"{article_50.INSTRUMENT}, {article_50.ARTICLE}" if given is not None else ""
 
 
+def _answered(reading: object | None) -> str:
+    """What a stored reading answered, as its label's value; nothing where there is none."""
+    if reading is None:
+        return ""
+    label = getattr(reading, "label", None)
+    return str(getattr(label, "value", label) or "")
+
+
+def proposed(group: Group) -> str:
+    """The one answer every reading under a group gave, or nothing.
+
+    Nothing where the rows were not all read the same way - an auditor moved
+    some in, or nothing has read them - because "agree" over a group whose
+    readings disagree would be agreeing to two answers with one button.
+    Only the rows still selected: a row taken out of the group's decision is
+    not part of what the group is proposed as.
+    """
+    said = {member.label for member in group.selected if member.wording_key}
+    return next(iter(said)) if len(said) == 1 and "" not in said else ""
+
+
 #: What may be decided about a group, by what sort of group it is.
 #:
 #: Read rather than hardcoded on a screen, and negative where it matters: there
@@ -619,4 +649,5 @@ __all__ = [
     "key_of",
     "kind_of",
     "label_for",
+    "proposed",
 ]

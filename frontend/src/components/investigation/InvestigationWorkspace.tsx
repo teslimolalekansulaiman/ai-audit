@@ -25,7 +25,6 @@ import { ReadingsTab } from './ReadingsTab'
 import { ReportTab } from './ReportTab'
 import { RequestTracking } from './RequestTracking'
 import { RoundPending } from './RoundPending'
-import { RunInvestigation } from './RunInvestigation'
 import { ReviewProgress } from './InvestigationSection'
 import { StillPending } from './StillPending'
 import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
@@ -475,15 +474,22 @@ export function InvestigationWorkspace({
                 <RoundPending pending={summary.pendingRound} isRunning={isRunning}
                               onRunRound={() => void askFirst('ENHANCED')} />
               ) : null}
-              <ReadingsTab caseId={caseId} onRefresh={refresh} />
-              <ReviewProgress {...finishing} />
-              <RunInvestigation
-                waiting={decisionsWaiting}
-                hasRounds={hasRounds}
-                readiness={summary.readiness}
-                isRunning={isRunning}
-                onRunRound={() => void askFirst(hasRounds ? 'ENHANCED' : 'INITIAL')}
+              {/* The round runs from the desk's own header, beside the count of
+                  what is left: the two belong together, and the button at the
+                  foot of a long page was the last thing an auditor reached. */}
+              <ReadingsTab
+                caseId={caseId}
+                onRefresh={refresh}
+                run={{
+                  hasRounds,
+                  nextRound: (summary.latestRound ?? 0) + 1,
+                  readiness: summary.readiness,
+                  isRunning,
+                  waiting: decisionsWaiting,
+                  onRunRound: () => void askFirst(hasRounds ? 'ENHANCED' : 'INITIAL'),
+                }}
               />
+              <ReviewProgress {...finishing} />
             </div>
           ) : (
             /* What arrived, in the order it arrives in: the files, then the

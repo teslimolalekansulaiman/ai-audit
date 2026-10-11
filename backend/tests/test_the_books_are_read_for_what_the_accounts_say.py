@@ -7,12 +7,18 @@ The answer, where the books hold one, is in the names. A chart with "gifts to
 customers" or "عينات مجانية" in it has said something about the nature of what
 is in that account.
 
-What that needed was not a new screen and not a word list. The question - what
-was this money for - is the one already put to the purchase register and to the
-customs declarations, and the pipeline that asks it takes its rows as a
-parameter. So the books become a third population under the same question, on
-the same card, and the tests here are about that: the rows arrive, the money
-is the books' own, and nothing about the register side moved.
+What that needs is not a word list, and not a second reading of the same names.
+Every account is already read once, on the trial balance card, for what it is
+for - and that reading has a place for an account holding restricted
+expenditure and one for what the business gave away. So that is where the books
+answer the question, and the Article 50 card asks the registers.
+
+It used to be asked twice: a second question on the Article 50 card put the same
+question to the same account names. Two readings of one account on two cards
+are two answers that can disagree, and an auditor had no way to tell which one
+the case went on. The tests here are about the arrangement that replaced it -
+the accounts arrive on the trial balance card, the money is the books' own, and
+nothing about the register side moved.
 
 Two things are deliberately *not* here, because the rule does not ask for them.
 
@@ -35,11 +41,12 @@ from decimal import Decimal
 
 import pytest
 
+from app.domain.accounts import AccountRole
 from app.domain.documents import DocumentKind
-from app.investigation import populations, readings, receipts
+from app.investigation import classification, populations, readings, receipts
 from app.investigation.enums import DatasetKind, ParseStatus, ReadingSource
 from app.investigation.models import Dataset, LedgerAccount
-from app.investigation.questions import DEDUCTIBILITY_QUESTION_KEY
+from app.investigation.questions import ACCOUNT_ROLE_QUESTION_KEY, DEDUCTIBILITY_QUESTION_KEY
 from app.models import AuditCase, CaseDocument, Taxpayer
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -118,24 +125,35 @@ async def _with_books(session, case, accounts=None) -> Dataset:
     return dataset
 
 
-def _books_question(view):
-    """Rule 15's second question: the same one, put to the books."""
-    rule = next(entry for entry in view if entry.number == "15")
-    return next(
-        question
-        for question in rule.questions
-        if question.key == DEDUCTIBILITY_QUESTION_KEY
-        and question.population == populations.LEDGER_ACCOUNTS.label
-    )
+async def _books_question(session, case_id):
+    """The one question the books are read for: what each account is for."""
+    card = await readings.classification_view(session, case_id)
+    (question,) = card.questions
+    return question
 
 
 @pytest.mark.asyncio
-class TestTheAccountsReachTheCard:
-    async def test_the_article_50_card_asks_the_books_as_well_as_the_register(self, session):
+class TestTheBooksAreReadOnce:
+    async def test_the_article_50_card_asks_the_register_and_not_the_books(self, session):
+        """One reading of an account, not two.
+
+        The same names were read again under the Article 50 question, on a card
+        of their own, and two readings of one account can disagree with no way
+        to tell which one the case went on.
+        """
         case = await _case(session, "VAT-2026-10001")
         await _with_books(session, case)
-        question = _books_question(await readings.view(session, case.id))
+        rule = next(entry for entry in await readings.view(session, case.id) if entry.number == "15")
 
+        assert [question.population for question in rule.questions] == ["Purchase register descriptions"]
+        assert all(question.key == DEDUCTIBILITY_QUESTION_KEY for question in rule.questions)
+
+    async def test_the_accounts_reach_the_trial_balance_card(self, session):
+        case = await _case(session, "VAT-2026-10011")
+        await _with_books(session, case)
+        question = await _books_question(session, case.id)
+
+        assert question.key == ACCOUNT_ROLE_QUESTION_KEY
         assert question.available is True
         assert question.population == "Trial balance account names"
 
@@ -146,30 +164,19 @@ class TestTheAccountsReachTheCard:
         somebody has to say that it does not."""
         case = await _case(session, "VAT-2026-10002")
         await _with_books(session, case)
-        question = _books_question(await readings.view(session, case.id))
+        question = await _books_question(session, case.id)
 
         assert question.awaiting == len(ACCOUNTS)
 
-    async def test_it_is_the_same_question_and_not_a_second_one(self, session):
-        """One reading store, keyed by wording. An account name that also
-        appears on an invoice line is read once and the answer applies to
-        both - which is what stops two identical descriptions being answered
-        differently on two screens."""
-        case = await _case(session, "VAT-2026-10003")
-        await _with_books(session, case)
-        question = _books_question(await readings.view(session, case.id))
-
-        assert question.key == DEDUCTIBILITY_QUESTION_KEY
-
-    async def test_the_card_is_named_for_what_is_now_on_it(self, session):
+    async def test_the_card_is_named_for_what_is_on_it(self, session):
         case = await _case(session, "VAT-2026-10004")
         await _with_books(session, case)
         rule = next(entry for entry in await readings.view(session, case.id) if entry.number == "15")
         assert rule.title == "Expenditure whose input tax may be restricted"
 
-    async def test_the_register_question_is_untouched(self, session):
-        """The books are a third population, not a replacement. A case with no
-        register still says so on the register question."""
+    async def test_the_books_are_no_substitute_for_the_register(self, session):
+        """A case with books and no register still says so on the register
+        question, rather than taking the chart as an answer to it."""
         case = await _case(session, "VAT-2026-10005")
         await _with_books(session, case)
         rule = next(entry for entry in await readings.view(session, case.id) if entry.number == "15")
@@ -178,6 +185,15 @@ class TestTheAccountsReachTheCard:
         assert register.population == "Purchase register descriptions"
         assert register.available is False
         assert register.unavailable_reason == "No purchase register is attached to this case."
+
+
+class TestWhereTheBooksAnswerIt:
+    def test_the_reading_has_a_place_for_what_the_rule_asks_about(self):
+        """Where an account holding restricted expenditure, or what the business
+        gave away, is filed - each under a group of its own, so the auditor
+        confirms it there and asks the taxpayer about it there."""
+        assert classification.grouping_of(AccountRole.EXPENSE_BLOCKED) == classification.RESTRICTED
+        assert classification.grouping_of(AccountRole.GIFTS_AND_SAMPLES) == classification.GIVEN_AWAY
 
 
 @pytest.mark.asyncio
@@ -268,7 +284,7 @@ class TestACaseWithNoBooks:
         claim nobody can check; "no trial balance is attached" is something an
         auditor can act on."""
         case = await _case(session, "VAT-2026-10010")
-        question = _books_question(await readings.view(session, case.id))
+        question = await _books_question(session, case.id)
 
         assert question.available is False
         assert question.unavailable_reason == "No trial balance is attached to this case."

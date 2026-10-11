@@ -299,11 +299,10 @@ GROUPINGS: tuple[Grouping, ...] = (
         label="Expenditure whose input tax may be restricted",
         roles=frozenset({AccountRole.EXPENSE_BLOCKED}),
         note=(
-            "No comparison reads this. What reads it is the Article 50 question, which is put to "
-            "the account names themselves - and an account confirmed here is where that question "
-            "starts rather than where it ends: a trial balance says what an account is called and "
-            "what it moved by, and neither settles whether the tax on what is in it was "
-            "recoverable."
+            "No comparison reads this. An account confirmed here is where the Article 50 question "
+            "starts for the books rather than where it ends: a trial balance says what an account "
+            "is called and what it moved by, and neither settles whether the tax on what is in it "
+            "was recoverable. The entries posted to it and the invoices behind them do."
         ),
     ),
     Grouping(

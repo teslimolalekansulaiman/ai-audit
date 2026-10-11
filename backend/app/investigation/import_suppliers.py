@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Sequence
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +37,8 @@ from ..ai import prompts
 from ..ai.agents import ImportSupplierAgent
 from ..ai.criteria import Label
 from ..ai.import_suppliers import read_import_suppliers
+from ..domain.exchange import LOCAL
+from ..domain.money import ZERO, quantise
 from ..llm import LLMService
 from ..models import AuditCase
 from ..rules.populations import population_of
@@ -251,6 +255,111 @@ def _supplier_out(supplier: Supplier, read: receipts.Reading | None) -> dict:
     }
 
 
+# ------------------------------------------------------------------ piles
+#
+# Thirty suppliers are not thirty questions. Most of a purchase register is
+# bought at home, the lines say so in the same way - VAT charged on every one,
+# nothing in a foreign currency, no country - and the reader proposes the same
+# answer for each. An auditor asked to agree them one at a time does not; they
+# agree the screen as it stands, which is the review nobody did.
+#
+# So the suppliers are piled by what their own lines state and by what the
+# reader proposed, and a pile is answered once. Every part of a pile's key is a
+# fact the file states or a reading already held - nothing here decides where a
+# supplier is. A stated country is shown as the file states it and never read
+# as home or abroad: that would be a list of country names standing in for the
+# reading, which is the thing the reading exists to replace. The one constant is
+# the riyal, which is the currency every figure on the platform is kept in.
+
+#: Every line charged VAT; none did; some did and some did not or did not say.
+EVERY_LINE = "ALL"
+NO_LINE = "NONE"
+SOME_LINES = "SOME"
+
+
+def _vat_pattern(supplier: Supplier) -> str:
+    if supplier.lines and supplier.charging == supplier.lines:
+        return EVERY_LINE
+    return NO_LINE if supplier.charging == 0 else SOME_LINES
+
+
+def _foreign(supplier: Supplier) -> tuple[tuple[str, int], ...]:
+    """The currencies its lines state other than the riyal, most lines first."""
+    return tuple((value, lines) for value, lines in supplier.currencies if value != LOCAL)
+
+
+def _countries(supplier: Supplier) -> tuple[tuple[str, int], ...]:
+    """The countries its lines state, as stated. Neither home nor abroad: see above."""
+    return supplier.countries
+
+
+def _pile_key(supplier: Supplier, read: receipts.Reading | None) -> tuple:
+    return (
+        _vat_pattern(supplier),
+        tuple(sorted(value for value, _ in _foreign(supplier))),
+        tuple(sorted({value.casefold() for value, _ in _countries(supplier)})),
+        read.label.value if read is not None else "",
+        bool(read is not None and read.confirmed),
+    )
+
+
+def _merged(counts: list[tuple[tuple[str, int], ...]]) -> list[dict]:
+    """Stated values across a pile, with the lines stating each, most lines first."""
+    lines: Counter[str] = Counter()
+    spelt: dict[str, str] = {}
+    for stated in counts:
+        for value, count in stated:
+            lines[value.casefold()] += count
+            spelt.setdefault(value.casefold(), value)
+    return [{"value": spelt[key], "lines": count} for key, count in lines.most_common()]
+
+
+def piles(found: Sequence[Supplier], held: receipts.Held) -> list[dict]:
+    """The suppliers, piled by what their lines state and what the reader proposed.
+
+    Open piles first, largest first; then the piles every supplier of which an
+    auditor has agreed. A pile's suppliers carry one proposal between them, so
+    agreeing the pile is agreeing one answer, never two under one button.
+    """
+    collected: dict[tuple, list[Supplier]] = {}
+    for supplier in found:
+        collected.setdefault(_pile_key(supplier, held.readings.get(supplier.key)), []).append(supplier)
+
+    out: list[dict] = []
+    for (vat, foreign, countries, label, confirmed), members in collected.items():
+        members = sorted(members, key=lambda supplier: supplier.net, reverse=True)
+        largest = members[0]
+        out.append(
+            {
+                "key": "|".join((vat, ",".join(foreign), ",".join(countries), label or "UNREAD"))
+                + ("|AGREED" if confirmed else ""),
+                "vat": vat,
+                "foreign_currencies": _merged([_foreign(supplier) for supplier in members]),
+                "local_currency_lines": sum(
+                    lines for supplier in members for value, lines in supplier.currencies if value == LOCAL
+                ),
+                "countries": _merged([_countries(supplier) for supplier in members]),
+                # Whether anything in the lines is other than what a supplier at
+                # home charging the Kingdom's VAT would state. A fact about the
+                # lines, not a finding about the supplier: a supplier abroad can
+                # charge VAT, and one at home can state a country.
+                "look_closer": vat != EVERY_LINE or bool(foreign) or bool(countries),
+                "label": label,
+                "confirmed": confirmed,
+                "suppliers": [supplier.key for supplier in members],
+                "lines": sum(supplier.lines for supplier in members),
+                "charging": sum(supplier.charging for supplier in members),
+                "net": str(quantise(sum((supplier.net for supplier in members), ZERO))),
+                "vat_charged": str(quantise(sum((supplier.vat for supplier in members), ZERO))),
+                "largest": {"name": largest.name, "net": str(largest.net)},
+            }
+        )
+    return sorted(
+        out,
+        key=lambda pile: (pile["confirmed"], -len(pile["suppliers"]), -Decimal(pile["net"])),
+    )
+
+
 async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
     """Every supplier on the purchase records, what the lines say, and what it was read as."""
     case = await session.get(AuditCase, case_id)
@@ -282,6 +391,7 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
         "lines": lines,
         "declarations": await declarations_held(session, case_id),
         "answers": [{"value": value, "label": label, "effect": effect} for value, label, effect in ANSWERS],
+        "piles": piles(found, held),
     }
 
 
@@ -330,6 +440,47 @@ async def confirm(session: AsyncSession, case_id: uuid.UUID, keys: Sequence[str]
     return await receipts.confirm(session, case.taxpayer_id, KEY, agreed, by=by)
 
 
+async def answer_all(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    keys: Sequence[str],
+    label: Label,
+    *,
+    by: str,
+    reason: str = "",
+) -> int:
+    """One answer of the auditor's own for several suppliers - a pile, answered once.
+
+    Each is recorded exactly as :func:`answer` records one. A supplier whose
+    reading already says this is agreed rather than answered again, so a pile
+    answered the way the reader proposed is a pile agreed. Returns how many
+    were written. Refused, before anything is written, if any of them is not on
+    this case's records.
+    """
+    case, on_case = await _on_this_case(session, case_id)
+    missing = [key for key in keys if key not in on_case]
+    if missing:
+        raise LookupError(f"{len(missing)} of these suppliers are not on this case's purchase records.")
+    held = await receipts.held_for(session, case.taxpayer_id, KEY)
+    agree = [key for key in keys if (read := held.readings.get(key)) is not None and read.label is label]
+    written = await receipts.confirm(session, case.taxpayer_id, KEY, agree, by=by)
+    for key in keys:
+        if key in agree:
+            continue
+        supplier = on_case[key]
+        await receipts.answer(
+            session,
+            case.taxpayer_id,
+            KEY,
+            receipts.Wording(text=supplier.name, key=supplier.key),
+            label,
+            by=by,
+            reason=reason,
+        )
+        written += 1
+    return written
+
+
 async def answer(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -363,9 +514,11 @@ __all__ = [
     "ANSWERS",
     "KEY",
     "answer",
+    "answer_all",
     "confirm",
     "declarations_held",
     "pending",
+    "piles",
     "propose",
     "read_before_round",
     "records",

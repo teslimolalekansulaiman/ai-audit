@@ -61,6 +61,16 @@ CLASSIFICATION_CODE = "TB"
 #: checked against its source rather than taken on trust.
 SCHEDULE = rule_schedule.SOURCE
 
+#: Where an auditor finds a card: the part of the file it is about, in the words
+#: they would use for it rather than the schedule's numbering. In the order the
+#: Readings tab lists them, which is the order the work is usually done in - the
+#: books first, because the comparisons against them wait on the accounts.
+BOOKS = "The books"
+PURCHASES = "Purchases"
+BANK = "The bank"
+IMPORTS = "Imports"
+AREAS: tuple[str, ...] = (BOOKS, PURCHASES, BANK, IMPORTS)
+
 
 @dataclass(frozen=True, slots=True)
 class Answer:
@@ -152,6 +162,16 @@ class ReadingRule:
     #: What this rule covers beyond what the readings settle, said plainly.
     #: Empty where the reading is the whole rule.
     caveat: str = ""
+    #: Which part of the file it is about - one of :data:`AREAS`.
+    area: str = ""
+    #: What it asks, in a plain clause, for a screen that lists the work rather
+    #: than the schedule. Not a replacement for the title: the title is what a
+    #: request and a letter call the check, and it stays what it was.
+    heading: str = ""
+    #: What the auditor is asked to do here and what it is for, in a sentence or
+    #: two and without the schedule's vocabulary. The schedule's own words are
+    #: still on the card, one click away; this is what is read first.
+    summary: str = ""
 
     @property
     def number(self) -> str:
@@ -431,6 +451,10 @@ class ReadingCard:
     #: schedule ever gave them different ones, the card would cite neither
     #: rather than choose.
     stands_for: tuple[rule_schedule.ScheduleRow, ...] = ()
+    #: As on :class:`ReadingRule`.
+    area: str = ""
+    heading: str = ""
+    summary: str = ""
 
     @property
     def number(self) -> str:
@@ -502,7 +526,8 @@ def classification() -> ReadingCard:
                 feeds=(
                     "Every comparison against the books: revenue and advances against the "
                     "return, the VAT control accounts, what customers were billed, the stock "
-                    "released, and the accounts the Article 50 question is put to"
+                    "released, and which accounts hold expenditure whose input tax may be "
+                    "restricted or what the business gave away"
                 ),
                 # The entries, not the trial balance. A trial balance states a
                 # name and two figures, and an account whose name does not say
@@ -518,6 +543,13 @@ def classification() -> ReadingCard:
                 # here, and they are the card's own rather than the schedule's.
                 decisions=(),
             ),
+        ),
+        area=BOOKS,
+        heading="What each account is for",
+        summary=(
+            "The comparisons against the books read each account by what it is for, so they wait "
+            "on this. Confirm a group of accounts in one go, or move an account to the group it "
+            "belongs in."
         ),
     )
 
@@ -602,50 +634,39 @@ def rules() -> tuple[ReadingRule, ...]:
             replace(goods, population=population),
         )
 
-    # The same question, put to the chart of accounts. The books answer
-    # something the registers cannot: a purchase register lists what was
-    # bought, and a trial balance names the places the money landed - and some
-    # of those names are the answer on their own. An account called "gifts to
-    # customers" or "عينات مجانية" is a statement about the nature of what is
-    # in it, and no arithmetic over the figures will ever find it.
-    #
-    # A second question on the same card rather than a card of its own,
-    # because it is not a second question: it is what was this money for,
-    # asked of the books. The reading store is keyed by wording, so an account
-    # name that also appears on an invoice line is read once and the answer
-    # applies to both.
-    #
-    # It raises no finding. A trial balance says what an account is called and
-    # what it moved by, and neither of those settles whether the tax on what is
-    # in it was recoverable - what the books can do is send the auditor to the
-    # right account with the right question, which is what the rule itself
-    # says to do.
-    in_the_books = replace(
-        restricted,
-        asking="Whether the account holds expenditure whose input tax is restricted",
-        population=populations.LEDGER_ACCOUNTS,
-        feeds=(
-            "A group of accounts with what each moved by, to put to the taxpayer: the trial "
-            "balance names them and cannot say what is in them"
-        ),
-        decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
-        # The ledger says what landed in the account and the invoices say what
-        # each of those was. The question is put to a name, so neither alone
-        # answers it.
-        settled_by=(DocumentKind.GENERAL_LEDGER, DocumentKind.PURCHASE_INVOICE),
-    )
+    # Not put to the chart of accounts as well. It used to be, as a second
+    # question on this card, and it was the same question asked twice of the
+    # same names: the trial balance card already reads every account for what
+    # it is for, and an account that holds restricted expenditure or what the
+    # business gave away is placed there, under a group of its own, where the
+    # auditor confirms it and asks the taxpayer about it. Two readings of one
+    # account on two cards are two answers that can disagree, and an auditor
+    # had no way to tell which one the case went on.
 
     return (
         ReadingRule(
             row=rule_schedule.row("15"),
             title="Expenditure whose input tax may be restricted",
-            questions=(restricted, in_the_books),
+            questions=(restricted,),
+            area=PURCHASES,
+            heading="Purchases whose VAT may not be deductible",
+            summary=(
+                "Some purchases carry VAT the taxpayer may not deduct. The reader sorted the "
+                "purchase descriptions into piles by what was bought: agree with a pile, correct "
+                "it, or ask the taxpayer."
+            ),
         ),
         ReadingRule(
             row=rule_schedule.row("16"),
             title="Purchases against what the taxpayer actually sells",
             questions=(coherent,),
             caveat=_RATIO_CAVEAT,
+            area=PURCHASES,
+            heading="Purchases that fit what the business sells",
+            summary=(
+                "Whether what the taxpayer buys makes sense for what it sells. Nothing here is "
+                "disallowed: a pile that does not fit is put to the taxpayer as a question."
+            ),
         ),
         ReadingRule(
             row=rule_schedule.row("22"),
@@ -687,18 +708,38 @@ def rules() -> tuple[ReadingRule, ...]:
                     decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
                 ),
             ),
+            area=BANK,
+            heading="Deposits that are payment for a sale",
+            summary=(
+                "Which deposits are payment for something the taxpayer sold. Those stay in the "
+                "comparison with declared sales; transfers, loans and refunds come out of it, and "
+                "a payer nobody can trace is put to the taxpayer."
+            ),
         ),
         ReadingRule(
             row=rule_schedule.row("24"),
             title="Imports the border taxed, against the business activity",
             questions=imported(populations.IMPORTS_VAT_PAID),
             caveat=_REGIME_CAVEAT,
+            area=IMPORTS,
+            heading="Imports the border taxed",
+            summary=(
+                "Declarations on which customs collected VAT, asked what the purchases are asked: "
+                "whether the input tax is restricted, whether the goods fit what the business "
+                "sells, and what kind of goods they were."
+            ),
         ),
         ReadingRule(
             row=rule_schedule.row("26"),
             title="Imports cleared with the tax deferred, against the business activity",
             questions=imported(populations.IMPORTS_VAT_DEFERRED),
             caveat=_REGIME_CAVEAT,
+            area=IMPORTS,
+            heading="Imports cleared with the tax deferred",
+            summary=(
+                "Declarations whose VAT was deferred to the return, asked the same three questions "
+                "as the imports the border taxed."
+            ),
         ),
     )
 
@@ -761,6 +802,12 @@ def unstated_imports() -> ReadingCard:
             "extract with the VAT column places each declaration under rule 24 or rule 26."
         ),
         stands_for=(paid, deferred),
+        area=IMPORTS,
+        heading="Imports whose VAT the file does not state",
+        summary=(
+            "These declarations state no VAT figure, so neither import rule can take them. Their "
+            "three questions are asked here instead."
+        ),
     )
 
 
@@ -831,6 +878,11 @@ __all__ = [
     "Question",
     "ReadingCard",
     "ReadingRule",
+    "AREAS",
+    "BANK",
+    "BOOKS",
+    "IMPORTS",
+    "PURCHASES",
     "SCHEDULE",
     "UNSTATED_IMPORTS_CODE",
     "cards",
@@ -915,10 +967,10 @@ async def outstanding(session, case_id) -> int:
     cannot disagree.
 
     Deduplicated by question and population together. Neither is an identity on
-    its own - rule 15 asks one question of the purchase register and of the
-    chart of accounts, and rules 24 and 26 ask it of two different import
-    regimes - so a queue counted by key alone would be counted twice or once
-    depending on which rule reached it first.
+    its own - rules 15, 24 and 26 ask one question of the purchase register and
+    of two different import regimes, and rules 15 and 16 ask two questions of
+    the same register - so a queue counted by either alone would be counted
+    once where it is three, or twice where it is one.
     """
     from . import import_suppliers
 
@@ -1046,6 +1098,9 @@ async def _cards(session, case_id, cards) -> list:
                 rule_text=rule.rule_text,
                 action=rule.action,
                 caveat=rule.caveat,
+                area=rule.area,
+                heading=rule.heading or rule.title,
+                summary=rule.summary,
                 settled_by=_settles(
                     tuple(kind for question in rule.questions for kind in question.settled_by)
                 ),

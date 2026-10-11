@@ -2313,9 +2313,12 @@ def _group_out(group, state: dict, *, approvable: bool = False, roles=None) -> S
                 moved_from=m.moved_from,
                 role=placed(m)[0],
                 role_confirmed=placed(m)[1],
+                label=m.label,
+                settled=m.settled,
             )
             for m in group.members
         ],
+        proposed=reading_groups.proposed(group),
         decision=held.get("decision", ""),
         decision_note=held.get("note", ""),
         decided_by=held.get("actor", ""),
@@ -2330,6 +2333,118 @@ def _group_out(group, state: dict, *, approvable: bool = False, roles=None) -> S
         arrived_since=len(now - decided) if held else 0,
         gone_since=len(decided - now) if held else 0,
     )
+
+
+@router.post(
+    "/readings/{number}/{key}/groups/{group_key}/answer",
+    response_model=S.GroupAnsweredOut,
+)
+async def answer_reading_group(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    group_key: str,
+    payload: S.GroupAnswerBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """One answer for every description under a group, which is how an auditor works.
+
+    The reading is settled per description and has to stay so - two identical
+    descriptions must not get two answers. But nobody reads sixty-one lines of
+    raw material and power one description at a time to agree that they are
+    ordinary inputs; they look at the group the reading made of them and say so
+    once. This is that, and it writes exactly what answering each description
+    would have written: the same store, the same two acts.
+
+    AGREE agrees each reading as it stands. Any other answer is the auditor's
+    own: a reading that already says it is agreed, and one that says something
+    else is answered differently - recorded as theirs, as the per-description
+    answer records it. Only the rows still selected: a row taken out of the
+    group's decision is not part of what the auditor is answering about.
+    """
+    case = await _require_case(session, case_id)
+    question, _ = await _asking(session, case_id, number, key)
+    if key == classification.ACCOUNT_ROLE_QUESTION_KEY:
+        # The other way round from approving: an account's reading and its role
+        # are confirmed together there, and answering the reading alone here
+        # would agree a role nobody confirmed.
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            "A group of accounts is settled by approving it, which confirms each account's role.",
+        )
+    said = payload.answer.strip().upper()
+    agree = said == "AGREE"
+    label: Label | None = None
+    if not agree:
+        try:
+            label = Label(said)
+        except ValueError:
+            label = None
+        if label is None or label is Label.EXCLUDED:
+            # EXCLUDED is a reading's answer, never an auditor's: an exception
+            # applying is something the reading identifies and the auditor
+            # agrees with, and there is no exception to name from here.
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "The answer is AGREE, or one of ENGAGES, NOT_ENGAGED or UNCLEAR.",
+            )
+
+    try:
+        groups = await _groups_of(session, case_id, key, question)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    group = next((g for g in groups if g.key == group_key), None)
+    if group is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            f"No group {group_key!r} under rule {number}'s {key!r} question.",
+        )
+    keys = list(dict.fromkeys(m.wording_key for m in group.selected if m.wording_key))
+    if not keys:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Nothing under {group.label!r} carries a description to answer.",
+        )
+
+    held = await receipts.held_for(session, case.taxpayer_id, key)
+    to_agree: list[str] = []
+    to_answer: list[str] = []
+    unread = 0
+    for wording_key in keys:
+        read = held.readings.get(wording_key)
+        if agree:
+            if read is None:
+                unread += 1
+            elif not read.confirmed:
+                to_agree.append(wording_key)
+        elif read is not None and read.label is label:
+            if not read.confirmed:
+                to_agree.append(wording_key)
+        else:
+            to_answer.append(wording_key)
+
+    agreed = await receipts.confirm(session, case.taxpayer_id, key, to_agree, by=actor)
+    reason = payload.reason.strip()
+    wordings = None
+    answered = 0
+    for wording_key in to_answer if label is not None else ():
+        row = await receipts.relabel(
+            session, case.taxpayer_id, key, wording_key, label, by=actor, reason=reason
+        )
+        if row is None:
+            # Nothing read it, so there was nothing to relabel: the answer is
+            # recorded as a reading of the auditor's own, as the route that
+            # answers one description records it.
+            if wordings is None:
+                wordings = await reading_service.wordings(session, case_id, question.population)
+            wording = receipts.find(wordings, wording_key)
+            if wording is None:
+                continue
+            await receipts.answer(session, case.taxpayer_id, key, wording, label, by=actor, reason=reason)
+        answered += 1
+    await session.commit()
+    return S.GroupAnsweredOut(group=group_key, agreed=agreed, answered=answered, unread=unread)
 
 
 @router.get("/readings/{number}/{key}/groups", response_model=S.ReadingGroupsOut)
@@ -4802,6 +4917,15 @@ class SupplierAnswerBody(S.Model):
     reason: str = ""
 
 
+class SupplierAnswersBody(S.Model):
+    """The auditor's own answer for several suppliers at once: a pile."""
+
+    keys: list[str]
+    #: ENGAGES (goods from abroad), NOT_ENGAGED, or UNCLEAR.
+    label: str
+    reason: str = ""
+
+
 @router.get("/imports/suppliers")
 async def read_import_suppliers(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
     """Every supplier on the purchase records, what its lines say, and what it was read as.
@@ -4870,3 +4994,31 @@ async def answer_import_supplier(
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     await session.commit()
     return await import_suppliers.view(session, case_id)
+
+
+@router.post("/imports/suppliers/answers")
+async def answer_import_suppliers(
+    case_id: uuid.UUID,
+    payload: SupplierAnswersBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """One answer for a pile of suppliers, recorded for each as theirs and agreed."""
+    await _require_case(session, case_id)
+    try:
+        label = Label(payload.label)
+    except ValueError:
+        label = None
+    if label is None or label is Label.EXCLUDED:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The answer is one of ENGAGES, NOT_ENGAGED or UNCLEAR.",
+        )
+    try:
+        changed = await import_suppliers.answer_all(
+            session, case_id, list(dict.fromkeys(payload.keys)), label, by=actor, reason=payload.reason
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    await session.commit()
+    return {**await import_suppliers.view(session, case_id), "changed": changed}

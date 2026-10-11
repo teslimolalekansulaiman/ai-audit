@@ -350,21 +350,22 @@ class TestAReadingIsAProposalUntilSomebodyAgreesIt:
             assert not reading.settled
 
     async def test_the_same_question_of_two_populations_gets_two_references(self, session, case):
-        """Three rules ask whether input tax is restricted, of three documents.
+        """Three rules ask whether input tax is restricted, of three populations.
 
-        The purchase register, the imports the border taxed, and the chart of
-        accounts - and the last of those shares a rule number with the first,
-        so neither the question key nor the rule number separates them. A
-        single reference for two of them would merge populations with different
-        answers and different counts behind one number.
+        The purchase register and the imports under each of the two regimes -
+        one question key across all three, so the key alone does not separate
+        them, and rules 15 and 16 put two questions to the same register, so the
+        population alone does not either. A single reference for two of them
+        would merge populations with different answers and different counts
+        behind one number.
         """
         snapshot = await case_context.build(session, case.id, readings=True)
 
         refs = [str(reading.ref) for reading in snapshot.readings]
         assert len(refs) == len(set(refs))
         assert "reading:15.PR-BLK.PURCHASES" in refs
-        assert "reading:15.PR-BLK.LEDGER_ACCOUNTS" in refs
         assert "reading:24.PR-BLK.IMPORTS_VAT_PAID" in refs
+        assert "reading:26.PR-BLK.IMPORTS_VAT_DEFERRED" in refs
 
     async def test_a_question_with_no_population_of_its_own_is_named_by_its_rule(self, session, case):
         """Rule 22's two questions are put to a population derived inside their
