@@ -4,6 +4,7 @@ These are the only shapes application code sees. They deliberately resemble no
 particular provider's schema.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -130,6 +131,18 @@ class CompletionRequest:
     max_retries: int = 0
     #: True when the caller asked for a JSON object back.
     json_output: bool = False
+    #: The shape that object must take, where the caller can state one and the
+    #: provider can enforce it. Distinct from ``json_output`` because the two
+    #: are different promises: json_output is a request, and a model is free to
+    #: write prose instead - which is what it did, twice, on the one call in
+    #: this engine long enough to drift. A schema is a constraint.
+    #:
+    #: Callers state the envelope and leave its contents free. A schema
+    #: enumerating every field of a finding would trade prose for silent
+    #: truncation, which is the worse failure: an auditor can see that an answer
+    #: is not JSON, and cannot see that a hypothesis was dropped for not fitting
+    #: a shape written months earlier.
+    json_schema: Mapping[str, Any] | None = None
     tools: tuple[dict[str, Any], ...] = ()
 
 

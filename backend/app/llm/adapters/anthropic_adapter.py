@@ -20,6 +20,7 @@ leaked upwards:
                 configure.
 """
 
+import logging
 from typing import Any
 
 from anthropic import (
@@ -42,6 +43,8 @@ from ..types import (
     ToolRequest,
 )
 from .base import LLMAdapter
+
+logger = logging.getLogger(__name__)
 
 #: Claude requires a ceiling on every request. Used when the role declares none.
 #: Generous because the audit narratives are long and a truncated finding is
@@ -202,6 +205,50 @@ class AnthropicAdapter(LLMAdapter):
             **({"default_headers": endpoint.headers} if endpoint.headers else {}),
         )
 
+    async def _send(self, client: Any, kwargs: dict[str, Any], timeout: float) -> Any:
+        """One streamed call, and a second without the schema if it was refused.
+
+        A schema is the strongest contract available here and also the only
+        thing in the request this platform cannot verify before sending: the
+        shape a provider accepts is the provider's to decide, and a schema it
+        will not take comes back as a 400 on a request that was otherwise
+        correct.
+
+        So a rejected schema costs one call rather than the round. The retry
+        drops only the format - the effort beside it is kept, because it was not
+        what was refused - and what comes back is the system-prompt contract
+        that was in force before, which the caller already parses defensively.
+        A 400 for any other reason fails again here and is raised.
+        """
+        try:
+            # Streamed for the ceiling above: a long narrative on a
+            # non-streaming request runs into the HTTP timeout before the model
+            # runs out of things to say.
+            async with client.beta.messages.stream(**kwargs) as stream:
+                return await stream.get_final_message()
+        except APITimeoutError as error:
+            raise LLMRequestError(f"Claude timed out after {timeout}s.") from error
+        except APIConnectionError as error:
+            raise LLMRequestError("Could not reach the Anthropic API.") from error
+        except APIStatusError as error:
+            config = kwargs.get("output_config") or {}
+            if error.status_code != 400 or "format" not in config:
+                raise LLMRequestError(f"Anthropic API returned {error.status_code}.") from error
+            logger.warning("The response schema was refused; asking again without it.")
+            retry = dict(kwargs)
+            remaining = {key: value for key, value in config.items() if key != "format"}
+            if remaining:
+                retry["output_config"] = remaining
+            else:
+                retry.pop("output_config", None)
+            try:
+                async with client.beta.messages.stream(**retry) as stream:
+                    return await stream.get_final_message()
+            except Exception as second:  # noqa: BLE001 - nothing above may see an SDK type
+                raise LLMRequestError("Anthropic request failed without the schema too.") from second
+        except Exception as error:  # noqa: BLE001 - nothing above may see an SDK type
+            raise LLMRequestError("Anthropic request failed.") from error
+
     async def complete(self, request: CompletionRequest) -> CompletionResult:
         system_prompt, messages = _split_system(request)
         if not messages:
@@ -235,24 +282,25 @@ class AnthropicAdapter(LLMAdapter):
         # default no matter what was configured. Reading a register at the same
         # depth as reasoning about a finding is latency the round pays per line
         # and gets nothing for.
+        output_config: dict[str, Any] = {}
         if request.reasoning_effort:
-            kwargs["output_config"] = {"effort": request.reasoning_effort}
+            output_config["effort"] = request.reasoning_effort
+        if request.json_schema is not None and not request.tools:
+            # The constraint, where json_output is only the request. A model is
+            # free to ignore a sentence asking for an object, and the whole-case
+            # investigator did - twice, including after being told by name. A
+            # schema is enforced by the provider, so prose stops being possible
+            # rather than merely discouraged.
+            #
+            # Never on a turn carrying tools: constraining the answer to an
+            # object would forbid the one other thing the model is allowed to
+            # do, which is ask for a tool instead of answering.
+            output_config["format"] = {"type": "json_schema", "schema": dict(request.json_schema)}
+        if output_config:
+            kwargs["output_config"] = output_config
 
         client = self._client.with_options(timeout=request.timeout_seconds, max_retries=request.max_retries)
-        try:
-            # Streamed for the ceiling above: a long narrative on a
-            # non-streaming request runs into the HTTP timeout before the model
-            # runs out of things to say.
-            async with client.beta.messages.stream(**kwargs) as stream:
-                message = await stream.get_final_message()
-        except APITimeoutError as error:
-            raise LLMRequestError(f"Claude timed out after {request.timeout_seconds}s.") from error
-        except APIConnectionError as error:
-            raise LLMRequestError("Could not reach the Anthropic API.") from error
-        except APIStatusError as error:
-            raise LLMRequestError(f"Anthropic API returned {error.status_code}.") from error
-        except Exception as error:  # noqa: BLE001 - nothing above may see an SDK type
-            raise LLMRequestError("Anthropic request failed.") from error
+        message = await self._send(client, kwargs, request.timeout_seconds)
 
         if message.stop_reason == "refusal":
             # Reported rather than returned as an empty answer: a finding drawn

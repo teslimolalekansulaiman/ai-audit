@@ -14,6 +14,7 @@ Provider-specific behaviour belongs in the adapter.
 
 import logging
 import time
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -141,6 +142,7 @@ class LLMService:
         messages: list[Message],
         requires: CapabilityRequirement | None = None,
         json_output: bool = False,
+        json_schema: Mapping[str, Any] | None = None,
         tools: tuple[dict[str, Any], ...] = (),
         temperature: float | None = None,
         reasoning_effort: str | None = None,
@@ -194,6 +196,7 @@ class LLMService:
             timeout_seconds=spec.timeout_seconds,
             max_retries=spec.max_retries,
             json_output=json_output,
+            json_schema=json_schema,
             tools=tools,
         )
 
@@ -254,6 +257,7 @@ class LLMService:
                 messages=messages,
                 requires=requires,
                 json_output=json_output,
+                json_schema=json_schema,
                 tools=tools,
                 temperature=temperature,
                 reasoning_effort=reasoning_effort,

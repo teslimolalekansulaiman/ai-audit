@@ -361,6 +361,7 @@ async def investigate(
             messages=messages,
             requires=requires(Capability.JSON_OUTPUT),
             json_output=True,
+            json_schema=REPLY_SCHEMA,
             context=CallContext(
                 agent=AGENT, case_id=case_ref, prompt_version=prompts.CASE_INVESTIGATION.version
             ),
@@ -508,6 +509,29 @@ def _said(text: str) -> Message:
 
 def _is_reply(payload: Mapping[str, Any]) -> bool:
     return isinstance(payload.get("report"), Mapping) or isinstance(payload.get("looks"), list)
+
+
+#: The envelope, and only the envelope.
+#:
+#: This is the one call in the engine long enough to drift: it reads the whole
+#: case, and twice it answered with an essay - the second time after being told
+#: by name which format was wanted. Asking again was already tried and is not
+#: the fix; the provider enforcing a shape is.
+#:
+#: What it constrains is exactly what `_is_reply` tests - a look or a report -
+#: and nothing inside either. The temptation is to write the report out in full
+#: here, and it would be the wrong trade: a schema enumerating every field of a
+#: hypothesis turns prose into silent truncation, and an auditor can see that an
+#: answer is not JSON where they cannot see that a hypothesis was dropped for
+#: not matching a shape written months earlier. The guards and `_accept` already
+#: judge the contents, and they do it where the reasons can be reported.
+REPLY_SCHEMA: Mapping[str, Any] = {
+    "type": "object",
+    "properties": {
+        "looks": {"type": "array", "items": {"type": "object"}},
+        "report": {"type": "object"},
+    },
+}
 
 
 # --------------------------------------------------------------- the report
