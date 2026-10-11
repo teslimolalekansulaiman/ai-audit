@@ -4002,6 +4002,27 @@ class GroupMemberOut(Model):
     excluded_by_auditor: bool = False
     exclusion_reason: str = ""
     moved_from: str = ""
+    #: The chart of accounts only: the role the account sits under - the one an
+    #: auditor confirmed, or else the one its reading names - and whether an
+    #: auditor has confirmed it. Empty on every other question, where a row is a
+    #: transaction and has no role.
+    role: str = ""
+    role_confirmed: bool = False
+
+
+class RoleChoiceOut(Model):
+    """One role an account can be given, and the group that files it under.
+
+    The group is said beside the role because choosing one is how an account
+    moves between groups: an auditor picking a role should see where the
+    account will land before it lands there.
+    """
+
+    value: str
+    label: str
+    describes: str = ""
+    group: str
+    group_label: str
 
 
 class ReadingGroupOut(Model):
@@ -4095,6 +4116,9 @@ class ReadingGroupsOut(Model):
     #: is not on the case says so rather than drawing an empty page.
     available: bool = True
     reason: str = ""
+    #: The chart of accounts only: every role an account can be given, in the
+    #: order of the groups they file it under. What a row's picker offers.
+    roles: list[RoleChoiceOut] = []
 
 
 class GroupApprovedOut(Model):

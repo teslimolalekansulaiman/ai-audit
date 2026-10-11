@@ -44,6 +44,7 @@ import type {
   GroupMember,
   ReadingGroup,
   ReadingGroups as GroupsView,
+  RoleChoice,
 } from '../../investigation/types'
 import { formatDay } from '../../lib/format'
 import { AskTaxpayer } from './AskTaxpayer'
@@ -157,6 +158,9 @@ const SHOWN = 12
  * on every keystroke anywhere on the page.
  */
 const NOTHING_DECLARED: DocumentKindOption[] = []
+
+/** For every question but the chart of accounts, whose rows have no role. */
+const NO_ROLES: RoleChoice[] = []
 
 export function ReadingGroups({
   caseId, number, question, ruleLabel = '', ruleArticle = '', settledBy = NOTHING_DECLARED,
@@ -368,6 +372,7 @@ export function ReadingGroups({
           ruleLabel={ruleLabel}
           ruleArticle={ruleArticle}
           settledBy={settledBy}
+          roles={view.roles ?? NO_ROLES}
           onChanged={changed}
         />
       ))}
@@ -377,13 +382,16 @@ export function ReadingGroups({
 
 function GroupCard({
   group, decisions, caseId, number, question, ruleLabel, ruleArticle, settledBy, onChanged,
-  child = false, classifying = false,
+  child = false, classifying = false, roles = NO_ROLES,
 }: {
   group: ReadingGroup
   decisions: string[]
   caseId: string
   number: string
   question: string
+  /** Every role an account can be given - the chart of accounts only. Empty
+   *  everywhere else, and its presence is what makes a row an account. */
+  roles?: RoleChoice[]
   /** What this question declares would answer it, carried to the ask control
    *  so a request for evidence names the document the check named rather than
    *  opening a list of every kind the platform knows. */
@@ -513,6 +521,8 @@ function GroupCard({
                 <Row
                   key={member.rowId ?? `${group.key}-${index}`}
                   member={member}
+                  groupKey={group.key}
+                  roles={roles}
                   caseId={caseId}
                   number={number}
                   question={question}
@@ -628,9 +638,13 @@ function Decided({ group }: { group: ReadingGroup }) {
 
 /** One transaction, with everything its trace needs and the way back out. */
 function Row({
-  member, caseId, number, question, onChanged,
+  member, groupKey, roles, caseId, number, question, onChanged,
 }: {
   member: GroupMember
+  /** The group the row is drawn under, so a role choice can say whether it
+   *  moves the account out of it. */
+  groupKey: string
+  roles: RoleChoice[]
   caseId: string
   number: string
   question: string
@@ -640,7 +654,18 @@ function Row({
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The role picked in the account's panel, before it is applied. */
+  const [choice, setChoice] = useState('')
   const out = member.excludedByAuditor
+  /* An account of the chart, rather than a transaction a rule alleges
+   * something about. It is asked what it is, not whether it is a finding, so
+   * the four verdicts below are not offered on it: "Not a finding" about an
+   * account said nothing, and "Confirm" recorded an answer that confirmed no
+   * role. */
+  const account = roles.length > 0
+  const named = (value: string) => roles.find((role) => role.value === value)
+  const current = named(member.role)
+  const chosen = named(choice)
 
   /* Reviewing the group one row at a time.
    *
@@ -656,6 +681,29 @@ function Row({
     setError(null)
     try {
       await investigationApi.decideRow(caseId, number, question, member.rowId, verdict)
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not record that.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /* Names the account's role, which is also what moves it.
+   *
+   * Through the one route that names roles anywhere on the platform, so a role
+   * set here and one set in the account-by-account list are the same act: the
+   * role is confirmed where every rule reads it, the account's reading goes
+   * under that role, and the decision is remembered for this taxpayer. The
+   * group follows the role, so a different one lands it in another group. */
+  const classify = async (role: string) => {
+    if (!role || !member.reference) return
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.confirmAccountRoles(caseId, { [member.reference]: role })
+      setAsking(false)
+      setChoice('')
       onChanged()
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : 'Could not record that.')
@@ -709,6 +757,20 @@ function Row({
               {member.reason}
             </span>
           ) : null}
+          {/* What the account is classified as, and on whose word. The group
+              heading names a family of roles; this names the account's own. */}
+          {account ? (
+            <span dir="ltr" className="mt-0.5 block text-left text-[10px] leading-relaxed text-slate-500">
+              {current ? (
+                <>
+                  Classified as <span className="font-medium text-slate-700">{current.label}</span>
+                  {member.roleConfirmed ? ' · confirmed' : ' · proposed, not yet confirmed'}
+                </>
+              ) : (
+                'Not classified yet'
+              )}
+            </span>
+          ) : null}
           {out && member.exclusionReason && !member.verdict ? (
             <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-500 italic">
               Taken out: {member.exclusionReason}
@@ -753,20 +815,94 @@ function Row({
                 here: a decision about a row is its own account, and demanding
                 a typed reason for each of twelve would cost the review this
                 exists to make possible. */}
-            <div className="flex flex-wrap gap-1.5">
-              {VERDICTS.map((verdict) => (
-                <button
-                  key={verdict.key}
-                  type="button"
-                  title={verdict.help}
-                  disabled={busy}
-                  onClick={() => void decide(verdict.key)}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap disabled:opacity-50 ${verdict.tone}`}
-                >
-                  {verdict.label}
-                </button>
-              ))}
-            </div>
+            {account ? (
+              <div className="space-y-2">
+                {/* Confirming is offered only where there is a role to confirm
+                    and nobody has: an account confirmed already is changed,
+                    not confirmed again. */}
+                {current && !member.roleConfirmed ? (
+                  <button
+                    type="button"
+                    disabled={busy || !member.reference}
+                    onClick={() => void classify(member.role)}
+                    className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-white hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    Confirm as {current.label}
+                  </button>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor={`role-${member.rowId ?? member.reference}`}
+                    className="text-[11px] text-slate-600"
+                  >
+                    {current ? 'Or classify it as' : 'Classify it as'}
+                  </label>
+                  <select
+                    id={`role-${member.rowId ?? member.reference}`}
+                    value={choice}
+                    disabled={busy || !member.reference}
+                    onChange={(event) => setChoice(event.target.value)}
+                    className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
+                  >
+                    <option value="">Choose a classification…</option>
+                    {byGroup(roles).map(([label, options]) => (
+                      <optgroup key={label} label={label}>
+                        {options.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={
+                      busy || !chosen || !member.reference
+                      || (choice === member.role && member.roleConfirmed)
+                    }
+                    onClick={() => void classify(choice)}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-50"
+                  >
+                    {!chosen
+                      ? 'Apply'
+                      : choice === member.role
+                        ? 'Confirm'
+                        : chosen.group !== groupKey ? 'Move it' : 'Change'}
+                  </button>
+                </div>
+                {/* Where the account will land, said before it lands there. */}
+                {chosen && choice !== member.role ? (
+                  <p className="text-[11px] leading-relaxed text-slate-500">
+                    {chosen.describes ? `${chosen.describes} ` : ''}
+                    {chosen.group !== groupKey
+                      ? `It moves to "${chosen.groupLabel}", confirmed as ${chosen.label}.`
+                      : `It stays in this group, confirmed as ${chosen.label}.`}
+                  </p>
+                ) : null}
+                {!member.reference ? (
+                  <p className="text-[11px] text-amber-700">
+                    The file gives this account no code, and a classification is kept against the
+                    code. Take it out of the decision instead, and say why.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {VERDICTS.map((verdict) => (
+                  <button
+                    key={verdict.key}
+                    type="button"
+                    title={verdict.help}
+                    disabled={busy}
+                    onClick={() => void decide(verdict.key)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap disabled:opacity-50 ${verdict.tone}`}
+                  >
+                    {verdict.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* The other act, kept apart from the four. Taking a row out says
                 this decision is not about it and needs the reason the database
@@ -803,6 +939,17 @@ function Row({
       ) : null}
     </>
   )
+}
+
+/** The roles in the order they arrived, gathered under the group each files an account in. */
+function byGroup(roles: RoleChoice[]): [string, RoleChoice[]][] {
+  const groups = new Map<string, RoleChoice[]>()
+  for (const role of roles) {
+    const under = groups.get(role.groupLabel)
+    if (under) under.push(role)
+    else groups.set(role.groupLabel, [role])
+  }
+  return [...groups.entries()]
 }
 
 /**

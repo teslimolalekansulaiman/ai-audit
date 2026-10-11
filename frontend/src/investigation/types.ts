@@ -2894,6 +2894,20 @@ export interface GroupMember {
   excludedByAuditor: boolean
   exclusionReason: string
   movedFrom: string
+  /** The chart of accounts only: the role the account sits under - the one an
+   *  auditor confirmed, or else the one its reading names - and whether an
+   *  auditor has confirmed it. Empty on every other question. */
+  role: string
+  roleConfirmed: boolean
+}
+
+/** One role an account can be given, and the group that files it under. */
+export interface RoleChoice {
+  value: string
+  label: string
+  describes: string
+  group: string
+  groupLabel: string
 }
 
 /** One population under one question, and what the auditor may do with it. */
@@ -2983,6 +2997,9 @@ export interface ReadingGroups {
   groups: ReadingGroup[]
   available: boolean
   reason: string
+  /** The chart of accounts only: every role an account can be given, in the
+   *  order of the groups they file it under. What a row's picker offers. */
+  roles?: RoleChoice[]
 }
 
 export interface GroupDecisionResult {

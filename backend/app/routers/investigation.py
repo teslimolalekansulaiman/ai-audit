@@ -15,6 +15,7 @@ from ..ai.agents import ImportSupplierAgent
 from ..ai.criteria import Label
 from ..db import get_session
 from ..domain import identity
+from ..domain.accounts import AccountRole, parse_role
 from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
     DocumentKind,
@@ -2217,13 +2218,61 @@ def _approvable(key: str) -> bool:
     return key == classification.ACCOUNT_ROLE_QUESTION_KEY
 
 
-def _group_out(group, state: dict, *, approvable: bool = False) -> S.ReadingGroupOut:
+async def _roles_of(session, case_id: uuid.UUID, key: str):
+    """How each account under the chart's groups is classified, or None.
+
+    Only the chart of accounts has roles. On every other question a row is a
+    transaction, and a role beside it would be a field with nothing to say.
+    """
+    if key != classification.ACCOUNT_ROLE_QUESTION_KEY:
+        return None
+    return await classification_service.role_reader(session, case_id)
+
+
+def _role_choices(key: str) -> list[S.RoleChoiceOut]:
+    """Every role an account can be given, with the group each files it under.
+
+    In the order of the groups, so a picker reads as the screen above it does.
+    Not UNCLASSIFIED: it is what an account nobody could place is, not a role
+    anybody gives one - an auditor who cannot place an account takes it out of
+    the decision and says why.
+    """
+    if key != classification.ACCOUNT_ROLE_QUESTION_KEY:
+        return []
+    order = {grouping.key: index for index, grouping in enumerate(classification.GROUPINGS)}
+    choices = []
+    for option in account_roles.options():
+        role = parse_role(option.value)
+        if role is None or role is AccountRole.UNCLASSIFIED:
+            continue
+        group = classification.grouping_of(role)
+        choices.append(
+            S.RoleChoiceOut(
+                value=option.value,
+                label=option.label,
+                describes=option.describes,
+                group=group,
+                group_label=classification.LABELS.get(group, group),
+            )
+        )
+    return sorted(choices, key=lambda choice: order.get(choice.group, len(order)))
+
+
+def _group_out(group, state: dict, *, approvable: bool = False, roles=None) -> S.ReadingGroupOut:
     """One group and whatever has been decided about it, in one shape.
 
     ``approvable`` is the question's, narrowed here by the group's own kind: only
     the classification offers approval at all, and a group of accounts nobody
-    could place has no role to confirm even there.
+    could place has no role to confirm even there. ``roles`` reads each account's
+    role on that question, from :func:`_roles_of`.
     """
+
+    def placed(member) -> tuple[str, bool]:
+        if roles is None:
+            return "", False
+        role, confirmed = roles(member.reference or "", member.wording_key or "")
+        return ("" if role is AccountRole.UNCLASSIFIED else role.value), confirmed
+
     held = state.get(group.key, {})
     members = [str(row_id) for row_id in (held.get("members") or [])]
     now = {str(m.row_id) for m in group.members if m.row_id is not None}
@@ -2262,6 +2311,8 @@ def _group_out(group, state: dict, *, approvable: bool = False) -> S.ReadingGrou
                 excluded_by_auditor=m.excluded_by_auditor,
                 exclusion_reason=m.exclusion_reason,
                 moved_from=m.moved_from,
+                role=placed(m)[0],
+                role_confirmed=placed(m)[1],
             )
             for m in group.members
         ],
@@ -2298,6 +2349,7 @@ async def read_reading_groups(
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
     state = await group_decisions.state_of(session, case_id, key)
+    roles = await _roles_of(session, case_id, key)
     return S.ReadingGroupsOut(
         rule=rule.number,
         question=key,
@@ -2306,9 +2358,10 @@ async def read_reading_groups(
         # buttons where the provision raises an observation would be a rule
         # enforced by a button.
         decisions=[item.value for item in question.decisions],
-        groups=[_group_out(group, state, approvable=_approvable(key)) for group in groups],
+        groups=[_group_out(group, state, approvable=_approvable(key), roles=roles) for group in groups],
         available=bool(groups),
         reason="" if groups else await _why_empty(session, case_id, key, question),
+        roles=_role_choices(key),
     )
 
 
@@ -2436,7 +2489,9 @@ async def decide_reading_group(
     await session.commit()
     state = await group_decisions.state_of(session, case_id, key)
     return {
-        "group": _group_out(group, state, approvable=_approvable(key)),
+        "group": _group_out(
+            group, state, approvable=_approvable(key), roles=await _roles_of(session, case_id, key)
+        ),
         "recommendation_id": str(recommendation.id) if recommendation is not None else "",
         "decided_at": held.decided_at.isoformat() if held.decided_at else "",
     }
@@ -2578,7 +2633,10 @@ async def override_reading_row(
     await session.commit()
     groups = await _groups_of(session, case_id, key, question)
     state = await group_decisions.state_of(session, case_id, key)
-    return {"groups": [_group_out(group, state, approvable=_approvable(key)) for group in groups]}
+    roles = await _roles_of(session, case_id, key)
+    return {
+        "groups": [_group_out(group, state, approvable=_approvable(key), roles=roles) for group in groups]
+    }
 
 
 @router.delete("/readings/{number}/{key}/rows/{row_id}/override")
@@ -2611,9 +2669,10 @@ async def clear_reading_row_override(
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
     state = await group_decisions.state_of(session, case_id, key)
+    roles = await _roles_of(session, case_id, key)
     return {
         "cleared": changed,
-        "groups": [_group_out(group, state, approvable=_approvable(key)) for group in groups],
+        "groups": [_group_out(group, state, approvable=_approvable(key), roles=roles) for group in groups],
     }
 
 

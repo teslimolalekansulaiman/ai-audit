@@ -24,6 +24,7 @@ silently did nothing would be worse than no button - it would read as work done.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,7 +36,7 @@ from . import account_roles, classification, populations, reading_groups, readin
 from .classification import ACCOUNT_ROLE_QUESTION, role_of
 from .receipts import Wording
 
-__all__ = ["Approved", "approve", "groups", "name_roles", "view"]
+__all__ = ["Approved", "approve", "groups", "name_roles", "role_reader", "view"]
 
 
 async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_groups.Group]:
@@ -55,6 +56,38 @@ async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_grou
         kinds=classification.KINDS,
         labels=classification.LABELS,
     )
+
+
+async def role_reader(
+    session: AsyncSession, case_id: uuid.UUID
+) -> Callable[[str, str], tuple[AccountRole, bool]]:
+    """How each account under the groups is classified, and whether that is settled.
+
+    Read by account code and wording, the two keys a group row carries. The role
+    an auditor confirmed where there is one, because that is what every rule
+    reads; otherwise the role the account's reading names, which is what filed
+    it under its group. UNCLASSIFIED where neither names one.
+
+    Each row says which, because a group row that showed one name for both would
+    leave an auditor unable to tell an account they settled from one a model
+    proposed.
+    """
+    case = await session.get(AuditCase, case_id)
+    confirmed = await account_roles.confirmed_roles(session, case_id)
+    held = (
+        await receipts.held_for(session, case.taxpayer_id, ACCOUNT_ROLE_QUESTION.label)
+        if case is not None
+        else None
+    )
+
+    def read(reference: str, wording_key: str) -> tuple[AccountRole, bool]:
+        settled = confirmed.get(reference.strip())
+        if settled is not None:
+            return settled, True
+        reading = held.readings.get(wording_key) if held is not None else None
+        return (role_of(reading) if reading is not None else AccountRole.UNCLASSIFIED), False
+
+    return read
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
