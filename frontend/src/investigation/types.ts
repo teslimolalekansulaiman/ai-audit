@@ -52,6 +52,27 @@ export interface PackSheet {
   columnsOpen: boolean
   /** What a model read where the headings could not settle the sheet. */
   reading: SheetReading
+  /** The files this one was put in the place of. Each is kept for the rounds
+   *  that read it, and listed under the earlier versions. */
+  replaces: string[]
+}
+
+/** A file out of current data, kept because a round read it. */
+export interface EarlierVersion {
+  documentId: string; filename: string; uploadedAt: string
+  /** The file that took its place; empty where it was withdrawn. */
+  replacedBy: string
+  readAs: string[]
+  /** The rounds that read it - empty once the analysis was cleared. */
+  readByRounds: number[]
+}
+
+/** What taking a file off, or putting another in its place, did. */
+export interface DocumentChange {
+  /** The rounds that read the file, which keep it. Empty where it was deleted. */
+  keptForRounds: number[]
+  /** What happened, in a sentence for the auditor. */
+  message: string
 }
 
 /** What a model read on a sheet, and whether each part of it counted. Every
@@ -318,6 +339,8 @@ export interface Readiness {
 
 export interface InvestigationSummary {
   pack: PackSlot[]; unassigned: PackSheet[]; kindOptions: DocumentKindOption[]
+  /** Files out of current data, kept for the rounds that read them. */
+  earlierVersions: EarlierVersion[]
   additionalEvidence: EvidenceDocument[]
   rounds: RoundSummary[]; latestRound: number | null; readiness: Readiness
   /** What is waiting on the auditor, so a screen can say so before they look. */

@@ -4,11 +4,11 @@ import { COLUMN_QUESTIONS, ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  DocumentKindOption, InvestigationSummary, LedgerTier, PackSheet, PackSlot, SheetDetection,
-  SheetKindReading,
+  DocumentKindOption, EarlierVersion, InvestigationSummary, LedgerTier, PackSheet, PackSlot,
+  SheetDetection, SheetKindReading,
 } from '../../investigation/types'
 import { ApiError } from '../../lib/api'
-import { CloseIcon, EyeIcon, TrashIcon, UploadIcon } from '../Icons'
+import { CloseIcon, EyeIcon, ReplaceIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, Figure } from './primitives'
 
@@ -60,6 +60,11 @@ export function DataDocumentsTab({
   const [error, setError] = useState<string | null>(null)
   //: An assignment the structural check objected to, awaiting a reason.
   const [challenged, setChallenged] = useState<Challenge | null>(null)
+  //: What replacing or withdrawing a file did, where a round keeps the old one.
+  const [notice, setNotice] = useState<string | null>(null)
+  //: One picker for every Replace button, and the file it is replacing.
+  const replaceInput = useRef<HTMLInputElement>(null)
+  const replacing = useRef<string | null>(null)
 
   /** Attaches files. A null kind leaves it to the engine to work out. */
   async function upload(documentKind: string | null, files: FileList | null, key: string) {
@@ -134,15 +139,53 @@ export function DataDocumentsTab({
     }
   }
 
+  /**
+   * Takes a file out of the current data. A round that read it keeps it, so
+   * after a round this withdraws rather than deletes - and says so, because a
+   * file gone from the card and a file gone from round 1 would be two very
+   * different things to have happened.
+   */
   async function detach(documentId: string) {
     setBusy(documentId)
     setError(null)
+    setNotice(null)
     try {
-      await investigationApi.detachDocument(caseId, documentId)
+      const result = await investigationApi.detachDocument(caseId, documentId)
       setDetections([])
+      setNotice(result.keptForRounds?.length ? result.message : null)
       onRefresh()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not detach the workbook.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function pickReplacement(documentId: string) {
+    replacing.current = documentId
+    replaceInput.current?.click()
+  }
+
+  /**
+   * Puts an updated version in the place of a file. Added beside it instead,
+   * the two would be read as one population and every line counted twice.
+   */
+  async function replace(file: File | undefined) {
+    const documentId = replacing.current
+    replacing.current = null
+    if (!file || !documentId) return
+    setBusy(documentId)
+    setError(null)
+    setNotice(null)
+    try {
+      const result = await investigationApi.replaceDocument(caseId, documentId, file)
+      setNotice(result.message)
+      // Checked against what the old file was, as a drop on a card is checked:
+      // the sheets that did not go in are the ones to look at.
+      setDetections((result.detected ?? []).filter((sheet) => !sheet.documentKind))
+      onRefresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not replace the file.')
     } finally {
       setBusy(null)
     }
@@ -303,6 +346,28 @@ export function DataDocumentsTab({
         </div>
       ) : null}
 
+      {notice ? (
+        <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3" role="status">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-sm text-brand-900">{notice}</p>
+            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss"
+                    className="rounded p-1 text-brand-700 transition hover:bg-brand-100">
+              <CloseIcon className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <input
+        ref={replaceInput}
+        type="file"
+        accept=".xlsx,.xlsm,.xls"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={(event) => { void replace(event.target.files?.[0]); event.target.value = '' }}
+      />
+
       <section>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold text-slate-900">Investigation Pack</h2>
@@ -338,6 +403,7 @@ export function DataDocumentsTab({
             busy={busy}
             onAssign={assign}
             onDetach={detach}
+            onReplace={pickReplacement}
             onView={setViewing}
             overrideFor={overrideFor}
           />
@@ -353,11 +419,16 @@ export function DataDocumentsTab({
               onUpload={(files) => upload(slot.documentKind, files, slot.documentKind)}
               onAssign={assign}
               onDetach={detach}
+              onReplace={pickReplacement}
               onView={setViewing}
               overrideFor={overrideFor}
             />
           ))}
         </div>
+
+        {(summary.earlierVersions ?? []).length > 0 ? (
+          <EarlierVersions versions={summary.earlierVersions} onView={setViewing} />
+        ) : null}
       </section>
     </div>
   )
@@ -737,6 +808,7 @@ function UnassignedSheets({
   busy,
   onAssign,
   onDetach,
+  onReplace,
   onView,
   overrideFor,
 }: {
@@ -748,6 +820,7 @@ function UnassignedSheets({
     payload: { documentKind?: string; included?: boolean; overrideReason?: string },
   ) => void
   onDetach: (documentId: string) => void
+  onReplace: (documentId: string) => void
   onView: (documentId: string) => void
   overrideFor: (sheetId: string) => ReactNode
 }) {
@@ -804,7 +877,18 @@ function UnassignedSheets({
                 </button>
                 <button
                   type="button"
+                  aria-label={`Replace ${sheet.filename} with an updated version`}
+                  title="Replace with an updated version"
+                  disabled={busy === sheet.documentId}
+                  onClick={() => onReplace(sheet.documentId)}
+                  className="rounded p-1.5 text-slate-400 transition hover:bg-brand-50 hover:text-brand-700"
+                >
+                  <ReplaceIcon className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
                   aria-label={`Detach ${sheet.filename}`}
+                  title="Remove. A round that read it keeps its copy."
                   disabled={busy === sheet.documentId}
                   onClick={() => onDetach(sheet.documentId)}
                   className="rounded p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
@@ -1038,6 +1122,7 @@ function PackCard({
   onUpload,
   onAssign,
   onDetach,
+  onReplace,
   onView,
   overrideFor,
 }: {
@@ -1050,6 +1135,7 @@ function PackCard({
     payload: { documentKind?: string; included?: boolean; overrideReason?: string },
   ) => void
   onDetach: (documentId: string) => void
+  onReplace: (documentId: string) => void
   onView: (documentId: string) => void
   overrideFor: (sheetId: string) => ReactNode
 }) {
@@ -1257,7 +1343,18 @@ function PackCard({
                   </button>
                   <button
                     type="button"
+                    aria-label={`Replace ${sheet.filename} with an updated version`}
+                    title="Replace with an updated version"
+                    disabled={busy === sheet.documentId}
+                    onClick={() => onReplace(sheet.documentId)}
+                    className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-brand-50 hover:text-brand-700"
+                  >
+                    <ReplaceIcon className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     aria-label={`Detach ${sheet.filename}`}
+                    title="Remove. A round that read it keeps its copy."
                     disabled={busy === sheet.documentId}
                     onClick={() => onDetach(sheet.documentId)}
                     className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
@@ -1265,6 +1362,11 @@ function PackCard({
                     <TrashIcon className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {(sheet.replaces ?? []).length > 0 ? (
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                    In place of {sheet.replaces.join(', ')}, which earlier rounds keep
+                  </p>
+                ) : null}
                 <ReadFromRows sheet={sheet} labelOf={labelOf} />
                 {/* Two sheets under one kind are one population, and nothing in
                     the columns says whether that is a quarter sent a month to a
@@ -1312,4 +1414,60 @@ function PackCard({
       />
     </div>
   )
+}
+
+/**
+ * Files out of the current data, kept because a round read them.
+ *
+ * Listed so the file an earlier round read can still be found and opened: the
+ * question an auditor asks of a replaced register is where it went, and the
+ * answer belongs beside the file that took its place.
+ */
+function EarlierVersions({
+  versions,
+  onView,
+}: {
+  versions: EarlierVersion[]
+  onView: (documentId: string) => void
+}) {
+  return (
+    <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+      <p className="text-sm font-semibold text-slate-800">Earlier versions</p>
+      <p className="mt-0.5 text-xs text-slate-500">
+        Out of the current data, so the next round does not read them. Each is kept for the rounds
+        that read it, and those rounds still show it as it was.
+      </p>
+      <ul className="mt-2.5 space-y-2">
+        {versions.map((version) => (
+          <li key={version.documentId} className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-slate-700" title={version.filename}>
+                {version.filename}
+              </p>
+              <p className="truncate text-[11px] text-slate-500">
+                {version.replacedBy ? `Replaced by ${version.replacedBy}` : 'Withdrawn'}
+                {version.readAs.length > 0 ? ` · ${version.readAs.join(', ')}` : ''}
+                {version.readByRounds.length > 0
+                  ? ` · read by ${roundsNamed(version.readByRounds)}`
+                  : ' · no round reads it now'}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label={`View ${version.filename}`}
+              onClick={() => onView(version.documentId)}
+              className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+            >
+              <EyeIcon className="h-3.5 w-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function roundsNamed(rounds: number[]): string {
+  if (rounds.length === 1) return `round ${rounds[0]}`
+  return `rounds ${rounds.slice(0, -1).join(', ')} and ${rounds[rounds.length - 1]}`
 }

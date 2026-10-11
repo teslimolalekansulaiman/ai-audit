@@ -51,6 +51,7 @@ from . import (
     readings,
     reassessment,
     receipts_service,
+    superseding,
 )
 from . import correspondence as corr
 from . import exception_log as exception_log_service
@@ -117,7 +118,7 @@ from .models import (
     TaxpayerRequest,
     VatReturnBox,
 )
-from .orchestrator import build_rule_context, ran_on_proposals
+from .orchestrator import build_rule_context, datasets_read_by, ran_on_proposals, reads_what_is_current
 from .shapes import DrawnSplit, Stored, shapes_for, splits_for
 from .sla import AUDIENCE_LABELS, Ladder, Tone
 
@@ -181,6 +182,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
         .all()
     )
 
+    earlier, replaced = await _earlier_versions(session, case_id)
     grouped: dict[DocumentKind, list[tuple[PackSheet, CaseDocument]]] = {}
     unassigned: list[S.PackSheetOut] = []
     # Sheets nobody has decided about yet - unnamed, or named by the engine and
@@ -191,7 +193,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
         if sheet.confirmed_at is None:
             awaiting += 1
         if sheet.document_kind is None or not sheet.included:
-            unassigned.append(_sheet_out(sheet, document))
+            unassigned.append(_sheet_out(sheet, document, replaces=replaced.get(document.id, [])))
             continue
         grouped.setdefault(sheet.document_kind, []).append((sheet, document))
 
@@ -296,6 +298,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                         document,
                         parsed_rows.get((str(document.id), sheet.sheet_name)),
                         apart.get((str(document.id), sheet.sheet_name)),
+                        replaces=replaced.get(document.id, []),
                     )
                     for sheet, document in held
                 ],
@@ -339,6 +342,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
     return S.InvestigationSummary(
         pack=slots,
         unassigned=unassigned,
+        earlier_versions=earlier,
         kind_options=[
             S.DocumentKindOption(
                 value=kind,
@@ -457,6 +461,8 @@ def _sheet_out(
     document: CaseDocument,
     parsed_rows: int | None = None,
     apart: tuple[list[str], int] | None = None,
+    *,
+    replaces: list[str] | None = None,
 ) -> S.PackSheetOut:
     shown, more = apart or ([], 0)
     return S.PackSheetOut(
@@ -487,7 +493,73 @@ def _sheet_out(
         treatments_apart_more=more,
         columns_open=_columns_open(sheet),
         reading=dict(sheet.reading or {}),
+        replaces=list(replaces or []),
     )
+
+
+async def _earlier_versions(
+    session: AsyncSession, case_id: uuid.UUID
+) -> tuple[list[S.EarlierVersion], dict[uuid.UUID, list[str]]]:
+    """Files out of current data and kept for the rounds that read them.
+
+    With, for each file that took another's place, the names of those it
+    replaced - so the card it sits on can say so, and an auditor looking for
+    the file round 1 read is told where it went.
+    """
+    retired = (
+        await session.execute(
+            select(
+                CaseDocument.id, CaseDocument.filename, CaseDocument.uploaded_at, CaseDocument.superseded_by
+            )
+            .where(
+                CaseDocument.case_id == case_id,
+                CaseDocument.superseded_by.is_not(None),
+                CaseDocument.pack != DocumentPack.OUTBOUND,
+            )
+            .order_by(CaseDocument.uploaded_at.desc(), CaseDocument.filename)
+        )
+    ).all()
+    if not retired:
+        return [], {}
+    names = {
+        document_id: filename
+        for document_id, filename in (
+            await session.execute(
+                select(CaseDocument.id, CaseDocument.filename).where(
+                    CaseDocument.id.in_({row.superseded_by for row in retired})
+                )
+            )
+        ).all()
+    }
+
+    kinds: dict[uuid.UUID, set[DocumentKind]] = {}
+    for document_id, kind in (
+        await session.execute(
+            select(PackSheet.document_id, PackSheet.document_kind).where(
+                PackSheet.document_id.in_([row.id for row in retired])
+            )
+        )
+    ).all():
+        if kind is not None:
+            kinds.setdefault(document_id, set()).add(kind)
+
+    earlier: list[S.EarlierVersion] = []
+    replaced: dict[uuid.UUID, list[str]] = {}
+    for row in retired:
+        withdrawn = row.superseded_by == row.id
+        if not withdrawn:
+            replaced.setdefault(row.superseded_by, []).append(row.filename)
+        earlier.append(
+            S.EarlierVersion(
+                document_id=row.id,
+                filename=row.filename,
+                uploaded_at=row.uploaded_at,
+                replaced_by="" if withdrawn else names.get(row.superseded_by, ""),
+                read_as=sorted(DOCUMENT_KIND_LABELS[kind] for kind in kinds.get(row.id, ())),
+                read_by_rounds=list(await superseding.rounds_that_read(session, row.id)),
+            )
+        )
+    return earlier, replaced
 
 
 def _columns_open(sheet: PackSheet) -> bool:
@@ -571,7 +643,11 @@ async def _additional_evidence(session: AsyncSession, case_id: uuid.UUID) -> lis
         (
             await session.execute(
                 select(CaseDocument)
-                .where(CaseDocument.case_id == case_id, CaseDocument.pack == DocumentPack.ADDITIONAL)
+                .where(
+                    CaseDocument.case_id == case_id,
+                    CaseDocument.pack == DocumentPack.ADDITIONAL,
+                    CaseDocument.superseded_by.is_(None),
+                )
                 .order_by(CaseDocument.uploaded_at.desc())
             )
         )
@@ -860,12 +936,16 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
         .all()
     )
 
+    # What this round read, not what the case holds now. A register replaced
+    # after the round would otherwise put its own count under the round's
+    # verdicts - an earlier round reporting it examined invoices it never saw.
+    read = {dataset.kind: dataset for dataset in await datasets_read_by(session, round_.id)}
     sections: list[S.ValidationSection] = []
     for key, label, category, dataset_kind in _SECTIONS:
         subset = [r for r in results if r.category is category]
         if not subset:
             continue
-        dataset = await _current_dataset(session, case_id, dataset_kind) if dataset_kind else None
+        dataset = read.get(dataset_kind) if dataset_kind else None
         analysed = max((r.records_evaluated for r in subset), default=0)
         sections.append(
             S.ValidationSection(
@@ -1091,9 +1171,12 @@ async def reconciliation_view(
     # it: these figures are compared against what the stored round concluded,
     # and a live check reading less than the round read reports every books
     # comparison as about to change when nothing has.
-    ctx = await build_rule_context(
-        session, case_id, on_proposals=await ran_on_proposals(session, case_id, round_number)
-    )
+    #
+    # And on the round's own files. The comparisons below are the round's, so
+    # they are drawn from the datasets it pinned: a register replaced since
+    # would otherwise put its figures into an earlier round's picture.
+    basis = await ran_on_proposals(session, case_id, round_number)
+    ctx = await build_rule_context(session, case_id, on_proposals=basis, read_by=round_.id)
 
     # Split by what would fix it, which is the whole of how this screen decides
     # what to show. A comparison waiting on a document the case does not hold
@@ -1114,12 +1197,21 @@ async def reconciliation_view(
     shown = [entry for entry in entries if entry.kind not in waiting and _on_a_side(entry)]
 
     # What the next round would conclude, on the readings agreed since this one.
-    _mark_what_a_round_would_change(entries, ctx, await pending_round.agreed_since(session, case_id, round_))
+    # The next round reads what the case holds now, so this one preview does
+    # too - the same context only where nothing has been replaced since.
+    agreed = await pending_round.agreed_since(session, case_id, round_)
+    if agreed:
+        now = (
+            ctx
+            if await reads_what_is_current(session, case_id, round_.id)
+            else await build_rule_context(session, case_id, on_proposals=basis)
+        )
+        _mark_what_a_round_would_change(entries, now, agreed)
 
     # The three-way sits beside the bridges rather than replacing them: a bridge
     # explains one difference in full - declared, reconstructed, explained, what
     # is left - while the triangle says which of its sources to believe. Built
-    # from the current documents, since it is a comparison of what is held.
+    # from the documents the round read, like everything else on this screen.
     stored = {
         entry.kind: Stored(
             kind=entry.kind,
@@ -2478,6 +2570,9 @@ async def _submissions_for(
 
     ``as_at`` restricts the answer to what had arrived by a moment in time, so a
     round can report what it knew rather than what the case holds today.
+    Without it the answer is what the case holds today: a file replaced or
+    withdrawn since is kept for the rounds that read it, and answers nothing
+    now - its replacement is listed in its place.
     """
     query = (
         select(EvidenceSubmission, CaseDocument.filename)
@@ -2487,6 +2582,8 @@ async def _submissions_for(
     )
     if as_at is not None:
         query = query.where(EvidenceSubmission.received_at <= as_at)
+    else:
+        query = query.where(CaseDocument.superseded_by.is_(None))
     rows = (await session.execute(query)).tuples().all()
     return [
         S.SubmissionOut(
@@ -3012,7 +3109,7 @@ async def assessment_view(
                     select(CaseDocument.filename)
                     .join(EvidenceSubmission, EvidenceSubmission.document_id == CaseDocument.id)
                     .join(RequestItem, RequestItem.id == EvidenceSubmission.request_item_id)
-                    .where(RequestItem.flag_id == flag.id)
+                    .where(RequestItem.flag_id == flag.id, CaseDocument.superseded_by.is_(None))
                 )
             )
             .scalars()
@@ -3538,7 +3635,7 @@ async def record_decision(
                         select(CaseDocument.filename)
                         .join(EvidenceSubmission, EvidenceSubmission.document_id == CaseDocument.id)
                         .join(RequestItem, RequestItem.id == EvidenceSubmission.request_item_id)
-                        .where(RequestItem.flag_id == flag_id)
+                        .where(RequestItem.flag_id == flag_id, CaseDocument.superseded_by.is_(None))
                     )
                 )
                 .scalars()

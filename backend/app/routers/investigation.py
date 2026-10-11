@@ -22,7 +22,13 @@ from ..domain.documents import (
     EvidenceSufficiency,
     ValidationStatus,
 )
-from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
+from ..domain.spreadsheet import (
+    MAX_UPLOAD_BYTES,
+    SpreadsheetError,
+    WorkbookInfo,
+    checksum,
+    inspect_workbook,
+)
 from ..identity import Actor
 from ..ingest.classify import check_consistency, compatible
 from ..ingest.workbook import read_sheet
@@ -62,6 +68,7 @@ from ..investigation import (
     reply_review,
     reset,
     service,
+    superseding,
     sweep_service,
     taxpayer_names,
 )
@@ -95,7 +102,6 @@ from ..investigation.enums import (
 )
 from ..investigation.ingestion import (
     attach_document,
-    discard_document_sheets,
     rebuild_dataset,
 )
 from ..investigation.models import (
@@ -193,7 +199,8 @@ async def upload_documents(
 
     Sheets assigned to the same kind are read into one population, so a kind can
     span several files. Nothing is superseded silently: an added workbook adds
-    to what is there, and a replaced one is detached first.
+    to what is there. An updated version of a file goes in through
+    :func:`replace_document`, which takes the old one's place.
     """
     case = await _require_case(session, case_id)
     llm, _ = build_traced_llm_service()
@@ -206,27 +213,8 @@ async def upload_documents(
     for upload in files:
         filename = upload.filename or "unnamed"
         try:
-            data = await upload.read()
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise SpreadsheetError(
-                    f"'{filename}' exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit."
-                )
-            info = inspect_workbook(filename, data)
-            digest = checksum(data)
-
-            # Only against live documents facing the same way. The blank
-            # schedules an auditor sends out are stored on the same case, and
-            # a taxpayer returning one unchanged - or an auditor attaching the
-            # workbook they emailed - used to be refused as a duplicate of the
-            # copy that went out, which is two different facts about one file.
-            duplicate = await session.scalar(
-                select(CaseDocument).where(
-                    CaseDocument.case_id == case_id,
-                    CaseDocument.sha256 == digest,
-                    CaseDocument.superseded_by.is_(None),
-                    CaseDocument.pack != DocumentPack.OUTBOUND,
-                )
-            )
+            data, info, digest = await _read_upload(upload)
+            duplicate = await _live_duplicate(session, case_id, digest)
             if duplicate is not None:
                 raise SpreadsheetError(
                     f"'{duplicate.filename}' has already been attached to this case (identical contents)."
@@ -258,25 +246,7 @@ async def upload_documents(
             if not any(sheet.document_kind for sheet in sheets):
                 document.validation_status = ValidationStatus.UPLOADED
             touched.update(sheet.document_kind for sheet in sheets if sheet.document_kind)
-            detected.extend(
-                {
-                    "filename": filename,
-                    "sheet_name": sheet.sheet_name,
-                    # What the sheet is filed as - null while it waits for a person.
-                    "document_kind": sheet.document_kind.value if sheet.document_kind else None,
-                    "kind_label": (
-                        DOCUMENT_KIND_LABELS[sheet.document_kind] if sheet.document_kind else None
-                    ),
-                    # What the engine read, and how sure it was. Reported against
-                    # its own kind: a confidence quoted beside a kind the engine
-                    # did not choose asserts a certainty nobody has.
-                    "detected_kind": sheet.detected_kind.value if sheet.detected_kind else None,
-                    "confidence": float(sheet.detection_confidence or 0),
-                    "reason": sheet.detection_reason,
-                    "rows": sheet.data_rows,
-                }
-                for sheet in sheets
-            )
+            detected.extend(_detected(filename, sheets))
 
             if request_item_id is not None:
                 item = await session.get(RequestItem, request_item_id)
@@ -304,16 +274,7 @@ async def upload_documents(
                     case_id=case_id,
                     event_type=EventType.DOCUMENT_UPLOADED,
                     title=f"{filename} attached",
-                    detail={
-                        "filename": filename,
-                        "sheets": [
-                            {
-                                "sheet_name": sheet.sheet_name,
-                                "document_kind": (sheet.document_kind.value if sheet.document_kind else None),
-                            }
-                            for sheet in sheets
-                        ],
-                    },
+                    detail={"filename": filename, "sheets": _sheets_filed(sheets)},
                     actor=actor,
                 )
             )
@@ -349,6 +310,69 @@ async def upload_documents(
         "datasets": parsed,
         "case_number": case.case_number,
     }
+
+
+async def _read_upload(upload: UploadFile) -> tuple[bytes, WorkbookInfo, str]:
+    """The bytes of an uploaded workbook, what it holds, and its checksum.
+
+    Raises :class:`SpreadsheetError` for a file over the limit or one that is
+    not a workbook.
+    """
+    filename = upload.filename or "unnamed"
+    data = await upload.read()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise SpreadsheetError(f"'{filename}' exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.")
+    return data, inspect_workbook(filename, data), checksum(data)
+
+
+async def _live_duplicate(session: AsyncSession, case_id: uuid.UUID, digest: str) -> CaseDocument | None:
+    """A received document on the case with exactly these contents.
+
+    Only against live documents facing the same way. The blank schedules an
+    auditor sends out are stored on the same case, and a taxpayer returning one
+    unchanged - or an auditor attaching the workbook they emailed - used to be
+    refused as a duplicate of the copy that went out, which is two different
+    facts about one file.
+    """
+    return await session.scalar(
+        select(CaseDocument).where(
+            CaseDocument.case_id == case_id,
+            CaseDocument.sha256 == digest,
+            CaseDocument.superseded_by.is_(None),
+            CaseDocument.pack != DocumentPack.OUTBOUND,
+        )
+    )
+
+
+def _detected(filename: str, sheets: list[PackSheet]) -> list[dict]:
+    """What each sheet of an attached workbook was filed as, and read as."""
+    return [
+        {
+            "filename": filename,
+            "sheet_name": sheet.sheet_name,
+            # What the sheet is filed as - null while it waits for a person.
+            "document_kind": sheet.document_kind.value if sheet.document_kind else None,
+            "kind_label": (DOCUMENT_KIND_LABELS[sheet.document_kind] if sheet.document_kind else None),
+            # What the engine read, and how sure it was. Reported against its
+            # own kind: a confidence quoted beside a kind the engine did not
+            # choose asserts a certainty nobody has.
+            "detected_kind": sheet.detected_kind.value if sheet.detected_kind else None,
+            "confidence": float(sheet.detection_confidence or 0),
+            "reason": sheet.detection_reason,
+            "rows": sheet.data_rows,
+        }
+        for sheet in sheets
+    ]
+
+
+def _sheets_filed(sheets: list[PackSheet]) -> list[dict]:
+    return [
+        {
+            "sheet_name": sheet.sheet_name,
+            "document_kind": (sheet.document_kind.value if sheet.document_kind else None),
+        }
+        for sheet in sheets
+    ]
 
 
 async def _confirm(
@@ -525,7 +549,15 @@ async def confirm_sheets(
     payload.confirmed_by = actor  # the caller's claim is not evidence
     case = await _require_case(session, case_id)
 
-    query = select(PackSheet).where(PackSheet.case_id == case_id, PackSheet.confirmed_at.is_(None))
+    query = (
+        select(PackSheet)
+        .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
+        .where(
+            PackSheet.case_id == case_id,
+            PackSheet.confirmed_at.is_(None),
+            CaseDocument.superseded_by.is_(None),
+        )
+    )
     if payload.sheet_ids:
         query = query.where(PackSheet.id.in_(payload.sheet_ids))
     sheets = (await session.execute(query.order_by(PackSheet.position))).scalars().all()
@@ -600,32 +632,196 @@ async def detach_document(
     actor: Actor,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Removes a workbook from the case and reparses whatever it fed.
+    """Takes a workbook out of the case's current data and reparses whatever it fed.
 
-    Earlier rounds are untouched: they pinned the dataset version they analysed,
-    and that version stays exactly as it was.
+    Earlier rounds are untouched. A round pins the dataset versions it read, so
+    a file any round read is kept for it - withdrawn from current data rather
+    than deleted, which the round's pin would refuse - and every screen of that
+    round goes on showing it as it was. A file no round read is deleted.
     """
     await _require_case(session, case_id)
     document = await session.get(CaseDocument, document_id)
     if document is None or document.case_id != case_id:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    if document.superseded_by is not None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=f"{document.filename} is already out of the current data.",
+        )
 
-    filename = document.filename
-    touched = await discard_document_sheets(session, document)
-    await session.delete(document)
-    await session.flush()
+    taken = await superseding.take_off(session, document)
     session.add(
         InvestigationEvent(
             case_id=case_id,
             event_type=EventType.DOCUMENT_REMOVED,
-            title=f"{filename} detached",
-            detail={"filename": filename, "kinds": sorted(k.value for k in touched)},
+            title=(
+                f"{taken.filename} withdrawn, kept for the rounds that read it"
+                if taken.kept_for
+                else f"{taken.filename} detached"
+            ),
+            detail={
+                "filename": taken.filename,
+                "kinds": sorted(k.value for k in taken.kinds),
+                "kept_for_rounds": list(taken.kept_for),
+            },
             actor=actor,
         )
     )
-    datasets = await _rebuild(session, case_id, touched)
+    datasets = await _rebuild(session, case_id, set(taken.kinds))
     await session.commit()
-    return {"detached": filename, "datasets": datasets}
+    return {
+        "detached": taken.filename,
+        "kept_for_rounds": list(taken.kept_for),
+        "message": superseding.kept_message(taken.filename, taken.kept_for),
+        "datasets": datasets,
+    }
+
+
+@router.post("/documents/{document_id}/replace", status_code=http_status.HTTP_201_CREATED)
+async def replace_document(
+    case_id: uuid.UUID,
+    document_id: uuid.UUID,
+    actor: Actor,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Puts an updated version of a file in the place of the one on the case.
+
+    The usual reason is a taxpayer sending a corrected register after the
+    first round. Attached beside the first, it was read into one population
+    with it - every invoice twice - and detaching the first was refused once a
+    round had read it. Here the new file takes the old one's place: the next
+    round reads it, the old one leaves current data, and every round that read
+    the old one keeps it and goes on showing it.
+
+    It is expected to be what the old one was, the way a file dropped on a pack
+    card is, and checked against its own columns in the same way. It sits in
+    the old one's pack and answers what the old one answered.
+    """
+    case = await _require_case(session, case_id)
+    old = await session.get(CaseDocument, document_id)
+    if old is None or old.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    if old.superseded_by is not None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=f"{old.filename} is already out of the current data.",
+        )
+    if old.pack is DocumentPack.OUTBOUND:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=f"{old.filename} went to the taxpayer; only a document received can be replaced.",
+        )
+
+    filename = file.filename or "unnamed"
+    try:
+        data, info, digest = await _read_upload(file)
+    except SpreadsheetError as error:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        ) from error
+    finally:
+        await file.close()
+    if digest == old.sha256:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=f"'{filename}' is identical to '{old.filename}', so there is nothing to replace.",
+        )
+    duplicate = await _live_duplicate(session, case_id, digest)
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=f"'{duplicate.filename}' has already been attached to this case (identical contents).",
+        )
+
+    stated = await superseding.single_kind(session, old.id)
+    llm, _ = build_traced_llm_service()
+    reader = SheetReader.over(llm, case.case_number)
+    document = CaseDocument(
+        case_id=case_id,
+        document_kind=stated or DocumentKind.OTHER,
+        pack=old.pack,
+        validation_status=ValidationStatus.PROCESSING,
+        filename=filename,
+        content_type=file.content_type or "application/octet-stream",
+        size_bytes=len(data),
+        sha256=digest,
+        sheet_names=list(info.sheet_names),
+        total_rows=info.total_rows,
+        data=data,
+    )
+    session.add(document)
+    await session.flush()
+    sheets = await attach_document(session, document, stated_kind=stated, reader=reader)
+    if not any(sheet.document_kind for sheet in sheets):
+        document.validation_status = ValidationStatus.UPLOADED
+
+    carried = await superseding.carry_requests(session, old, document)
+    taken = await superseding.take_off(session, old, replaced_by=document)
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            event_type=EventType.DOCUMENT_UPLOADED,
+            title=f"{filename} attached in place of {taken.filename}",
+            detail={"filename": filename, "sheets": _sheets_filed(sheets), "replaces": taken.filename},
+            actor=actor,
+        )
+    )
+    # Received against each item the old file answered, as an upload against
+    # the item is: the request's history otherwise shows it answered by a file
+    # that is no longer what answers it.
+    for item in carried:
+        session.add(
+            InvestigationEvent(
+                case_id=case_id,
+                event_type=EventType.EVIDENCE_RECEIVED,
+                title=f"Evidence received: {filename}",
+                detail={
+                    "document_kind": document.document_kind.value,
+                    "request_item_id": str(item.id),
+                    "replaces": taken.filename,
+                },
+                actor=actor,
+            )
+        )
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            event_type=EventType.DOCUMENT_REMOVED,
+            title=(
+                f"{taken.filename} replaced by {filename}, kept for the rounds that read it"
+                if taken.kept_for
+                else f"{taken.filename} replaced by {filename}"
+            ),
+            detail={
+                "filename": taken.filename,
+                "kinds": sorted(k.value for k in taken.kinds),
+                "replaced_by": filename,
+                "kept_for_rounds": list(taken.kept_for),
+            },
+            actor=actor,
+        )
+    )
+
+    touched = set(taken.kinds) | {sheet.document_kind for sheet in sheets if sheet.document_kind}
+    parsed = await _rebuild(session, case_id, touched, reader)
+    for item in carried:
+        await service.resettle_request(session, item)
+    await session.commit()
+    return {
+        "replaced": taken.filename,
+        "kept_for_rounds": list(taken.kept_for),
+        "message": superseding.kept_message(taken.filename, taken.kept_for, replacement=filename),
+        "accepted": {
+            "id": str(document.id),
+            "filename": filename,
+            "document_kind": document.document_kind.value,
+            "sheets": len(sheets),
+            "assigned": len([s for s in sheets if s.document_kind]),
+        },
+        "detected": _detected(filename, sheets),
+        "datasets": parsed,
+    }
 
 
 # ------------------------------------------------------------------ rounds

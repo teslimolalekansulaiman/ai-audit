@@ -142,6 +142,27 @@ async def _current_datasets(session: AsyncSession, case_id: uuid.UUID) -> list[D
     return list(result.scalars())
 
 
+async def datasets_read_by(session: AsyncSession, round_id: uuid.UUID) -> list[Dataset]:
+    """The dataset versions a round pinned: what it read, whatever the case holds now."""
+    result = await session.execute(
+        select(Dataset)
+        .join(RoundInput, RoundInput.dataset_id == Dataset.id)
+        .where(RoundInput.round_id == round_id)
+    )
+    return list(result.scalars())
+
+
+async def reads_what_is_current(session: AsyncSession, case_id: uuid.UUID, round_id: uuid.UUID) -> bool:
+    """Whether a round read exactly the datasets the case holds now."""
+    pinned = set(
+        (
+            await session.execute(select(RoundInput.dataset_id).where(RoundInput.round_id == round_id))
+        ).scalars()
+    )
+    current = {dataset.id for dataset in await _current_datasets(session, case_id)}
+    return pinned == current
+
+
 def _unreadable(datasets: list[Dataset]) -> dict[DatasetKind, str]:
     """The documents attached that could not be read, with what the reading said.
 
@@ -385,7 +406,7 @@ async def _flags_with_received_evidence(session: AsyncSession, case_id: uuid.UUI
         .join(RequestItem, RequestItem.flag_id == AuditFlag.id)
         .join(EvidenceSubmission, EvidenceSubmission.request_item_id == RequestItem.id)
         .join(CaseDocument, CaseDocument.id == EvidenceSubmission.document_id)
-        .where(AuditFlag.case_id == case_id)
+        .where(AuditFlag.case_id == case_id, CaseDocument.superseded_by.is_(None))
     )
     return set(result.scalars())
 
@@ -535,6 +556,7 @@ async def build_rule_context(
     tolerance: TolerancePolicy | None = None,
     materiality: MaterialityPolicy | None = None,
     on_proposals: bool = False,
+    read_by: uuid.UUID | None = None,
 ) -> RuleContext:
     """The same context a round runs under, built outside a round.
 
@@ -542,8 +564,17 @@ async def build_rule_context(
     investigator testing a hypothesis - is measured against exactly what the
     rules were measured against. Two ways of assembling the datasets would be
     two ways of getting a different number from the same question.
+
+    ``read_by`` names a round whose pinned datasets are read in place of the
+    current ones. A round's own screen shows what that round read: a file
+    replaced or withdrawn after it ran is still what it read, and the file that
+    took its place is not.
     """
-    datasets = await _current_datasets(session, case_id)
+    datasets = (
+        await datasets_read_by(session, read_by)
+        if read_by is not None
+        else await _current_datasets(session, case_id)
+    )
     views = await _build_views(session, datasets, on_proposals=on_proposals)
     vat_return = views.get(DatasetKind.VAT_RETURN)
     period_from, period_to = await _audit_period(session, case_id, vat_return)

@@ -37,6 +37,7 @@ import type {
   ConsolidatedIssue,
   RuleExceptionRow, SpecException,
   RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
+  DocumentChange, SheetDetection,
 } from './types'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -255,8 +256,29 @@ export const investigationApi = {
     })
   },
 
-  detachDocument(caseId: string, documentId: string): Promise<{ detached: string }> {
+  /** Takes a file out of current data: kept for the rounds that read it, deleted otherwise. */
+  detachDocument(
+    caseId: string,
+    documentId: string,
+  ): Promise<DocumentChange & { detached: string }> {
     return request(`/cases/${caseId}/investigation/documents/${documentId}`, { method: 'DELETE' })
+  },
+
+  /**
+   * Puts an updated version of a file in the place of the one on the case. The
+   * next round reads the new file; every round that read the old one keeps it.
+   */
+  replaceDocument(
+    caseId: string,
+    documentId: string,
+    file: File,
+  ): Promise<DocumentChange & { replaced: string; detected: SheetDetection[] }> {
+    const form = new FormData()
+    form.append('file', file)
+    return request(`/cases/${caseId}/investigation/documents/${documentId}/replace`, {
+      method: 'POST',
+      body: form,
+    })
   },
 
   /** Records whether a received document actually answers what was asked. */

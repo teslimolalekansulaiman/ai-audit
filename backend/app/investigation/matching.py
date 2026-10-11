@@ -366,8 +366,14 @@ async def arrivals_for(
 async def _arrivals(
     session: AsyncSession, case_id: uuid.UUID, document_ids: Sequence[uuid.UUID] | None = None
 ) -> dict[uuid.UUID, Arrival]:
-    """Every document on the case, described by what was read out of it."""
-    query = select(CaseDocument).where(CaseDocument.case_id == case_id)
+    """Every current document on the case, described by what was read out of it.
+
+    Current only. A file replaced or withdrawn after a round is kept for that
+    round, and answers nothing now: a request it alone answered is outstanding
+    again, exactly as it was when such a file was deleted, and a replacement
+    answers in its place.
+    """
+    query = select(CaseDocument).where(CaseDocument.case_id == case_id, CaseDocument.superseded_by.is_(None))
     if document_ids is not None:
         query = query.where(CaseDocument.id.in_(document_ids))
     documents = list((await session.execute(query)).scalars())

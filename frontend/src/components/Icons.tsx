@@ -118,6 +118,18 @@ export function TrashIcon({ className = 'h-4 w-4' }: IconProps) {
   )
 }
 
+/** Two arrows chasing each other: one file put in the place of another. */
+export function ReplaceIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M4 9a8 8 0 0 1 14.5-3.5L20 7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M20 3v4h-4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M20 15a8 8 0 0 1-14.5 3.5L4 17" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M4 21v-4h4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 export function HistoryIcon({ className = 'h-5 w-5' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">

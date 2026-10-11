@@ -230,6 +230,28 @@ class PackSheetOut(Model):
     #: check that accepted it, and each answer refused with the check that
     #: refused it. Empty where nothing was read.
     reading: dict = {}
+    #: The files this one was put in the place of, by name. Each is kept for
+    #: the rounds that read it and listed under the earlier versions.
+    replaces: list[str] = []
+
+
+class EarlierVersion(Model):
+    """A file out of current data, kept because a round read it.
+
+    Replaced by an updated version, or withdrawn with nothing in its place. No
+    round after it reads it, and every round that did goes on showing it.
+    """
+
+    document_id: uuid.UUID
+    filename: str
+    uploaded_at: datetime
+    #: The file that took its place. Empty where it was withdrawn.
+    replaced_by: str = ""
+    #: What its sheets were read as.
+    read_as: list[str] = []
+    #: The rounds that read it. Empty once the analysis was cleared and no
+    #: round rests on it any more.
+    read_by_rounds: list[int] = []
 
 
 class ReturnBoxOut(Model):
@@ -590,6 +612,8 @@ class InvestigationSummary(Model):
     #: Worksheets attached but not yet settled - nothing analyses them until
     #: the auditor says what they are.
     unassigned: list[PackSheetOut] = []
+    #: Files out of current data and kept for the rounds that read them.
+    earlier_versions: list[EarlierVersion] = []
     #: Every kind a sheet can be assigned to, for the auditor's picker.
     kind_options: list[DocumentKindOption] = []
     additional_evidence: list[EvidenceDocument]

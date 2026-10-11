@@ -65,7 +65,7 @@ from ..investigation.models import (
     RuleResult,
     TaxpayerRequest,
 )
-from ..models import AuditCase, Taxpayer, TaxpayerActivity
+from ..models import AuditCase, CaseDocument, Taxpayer, TaxpayerActivity
 
 
 class RefKind(StrEnum):
@@ -1145,7 +1145,12 @@ async def _documents(session: AsyncSession, case_id: uuid.UUID, *, as_at: dateti
     unconfirmed = await session.scalar(
         select(func.count())
         .select_from(PackSheet)
-        .where(PackSheet.case_id == case_id, PackSheet.document_kind.is_(None))
+        .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
+        .where(
+            PackSheet.case_id == case_id,
+            PackSheet.document_kind.is_(None),
+            CaseDocument.superseded_by.is_(None),
+        )
     )
 
     return DocumentFacts(

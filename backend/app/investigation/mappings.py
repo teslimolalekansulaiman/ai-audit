@@ -99,9 +99,7 @@ async def _layouts_for(session: AsyncSession, kind: DocumentKind | None) -> int:
         return 0
     return (
         await session.scalar(
-            select(func.count())
-            .select_from(MappingProfile)
-            .where(MappingProfile.document_kind == kind)
+            select(func.count()).select_from(MappingProfile).where(MappingProfile.document_kind == kind)
         )
     ) or 0
 
@@ -184,7 +182,7 @@ async def _sheets(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[PackS
     rows = await session.execute(
         select(PackSheet, CaseDocument.filename)
         .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
-        .where(CaseDocument.case_id == case_id)
+        .where(CaseDocument.case_id == case_id, CaseDocument.superseded_by.is_(None))
         .order_by(CaseDocument.filename, PackSheet.sheet_name)
     )
     return [(sheet, filename) for sheet, filename in rows]

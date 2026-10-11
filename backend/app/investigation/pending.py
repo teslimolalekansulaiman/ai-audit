@@ -46,6 +46,7 @@ from enum import StrEnum
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..models import CaseDocument
 from .models import PackSheet
 
 __all__ = [
@@ -174,7 +175,12 @@ async def _document_kinds(session: AsyncSession, case_id: uuid.UUID) -> Outstand
         (
             await session.execute(
                 select(PackSheet.sheet_name)
-                .where(PackSheet.case_id == case_id, PackSheet.confirmed_at.is_(None))
+                .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
+                .where(
+                    PackSheet.case_id == case_id,
+                    PackSheet.confirmed_at.is_(None),
+                    CaseDocument.superseded_by.is_(None),
+                )
                 .order_by(PackSheet.position)
             )
         )
