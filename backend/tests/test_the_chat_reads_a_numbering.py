@@ -176,7 +176,8 @@ class TestTheNumberingIsReadByTheEngine:
 
         call = await _look(session, case, "invoice_sequence", dataset="SALES_REGISTER")
 
-        assert "not attached" in call.result["export_listing"]
+        assert call.result["not_attached"]["files"] == ["export listing"]
+        assert "reads as absent here" in call.result["not_attached"]["so"]
 
     async def test_a_purchase_register_can_be_read_supplier_by_supplier(self, session, case):
         """Two suppliers writing the same format are two numberings, not one
@@ -231,6 +232,107 @@ class TestTheNumberingIsReadByTheEngine:
         assert call.ok
         assert call.result["series"] == []
         assert "holds no such register" in call.result["note"]
+
+
+#: One numbering split between two of the taxpayer's own files: the register
+#: holds most of it and the export listing the rest. Neither file is complete
+#: on its own; together they leave nothing out.
+REGISTER_HOLDS = [f"INV-{n}" for n in (1001, 1002, 1004, 1005, 1006, 1009, 1010)]
+LISTING_HOLDS = [f"INV-{n}" for n in (1003, 1007, 1008)]
+
+
+async def _split(session, case, register=REGISTER_HOLDS, listing=LISTING_HOLDS) -> None:
+    if register:
+        await _register(session, case, DatasetKind.SALES_REGISTER, [(ref, "A customer") for ref in register])
+    if listing:
+        await _register(
+            session, case, DatasetKind.TAXPAYER_EXPORTS, [(ref, "An importer") for ref in listing]
+        )
+
+
+class TestANumberIsAbsentOnlyWhereNoFileHoldsIt:
+    """A numbering read from one of the files it runs through.
+
+    Asked about the export listing, the lookup read it alone and reported as
+    absent every number the sales register held - and the chat put those to the
+    auditor as possibly undeclared supplies. Which files share a numbering is
+    declared once, by whose numbering it is, and is read whichever file is asked
+    about.
+    """
+
+    async def test_asked_about_the_listing_it_reads_the_register_too(self, session, case):
+        await _split(session, case)
+
+        call = await _look(session, case, "invoice_sequence", dataset="TAXPAYER_EXPORTS")
+
+        assert call.ok, call.error
+        assert call.result["populations_read"] == ["export listing", "sales register"]
+        (series,) = call.result["series"]
+        assert series["missing"] == 0
+        assert series["absent"] == []
+        assert (series["first"], series["last"], series["present"]) == ("INV-1001", "INV-1010", 10)
+
+    async def test_either_file_asked_about_gives_one_reading(self, session, case):
+        await _split(session, case)
+
+        asked_register = await _look(session, case, "invoice_sequence", dataset="SALES_REGISTER")
+        asked_listing = await _look(session, case, "invoice_sequence", dataset="TAXPAYER_EXPORTS")
+
+        assert asked_register.result["series"] == asked_listing.result["series"]
+
+    async def test_each_series_says_which_file_holds_how_many(self, session, case):
+        await _split(session, case)
+
+        call = await _look(session, case, "invoice_sequence", dataset="TAXPAYER_EXPORTS")
+
+        (series,) = call.result["series"]
+        assert series["held_in"] == {"export listing": 3, "sales register": 7}
+
+    async def test_a_number_no_file_holds_is_still_absent(self, session, case):
+        await _split(session, case, register=[ref for ref in REGISTER_HOLDS if ref != "INV-1005"])
+
+        call = await _look(session, case, "invoice_sequence", dataset="TAXPAYER_EXPORTS")
+
+        (series,) = call.result["series"]
+        assert series["absent"] == [{"from": "INV-1005", "to": "INV-1005", "count": 1}]
+
+    async def test_a_file_of_the_numbering_that_is_not_attached_is_named(self, session, case):
+        await _split(session, case, register=[])
+
+        call = await _look(session, case, "invoice_sequence", dataset="TAXPAYER_EXPORTS")
+
+        assert call.result["populations_read"] == ["export listing"]
+        assert call.result["not_attached"]["files"] == ["sales register"]
+
+    async def test_a_suppliers_invoices_are_read_across_the_purchase_files(self, session, case):
+        """A supplier's invoices to this taxpayer can sit in more than one of
+        its purchase files, and are one numbering whichever holds them."""
+        await _register(
+            session,
+            case,
+            DatasetKind.PURCHASE_REGISTER,
+            [("INV-0101", "Supplier A"), ("INV-0103", "Supplier A")],
+        )
+        await _register(session, case, DatasetKind.EXEMPT_PURCHASES, [("INV-0102", "Supplier A")])
+
+        call = await _look(
+            session, case, "invoice_sequence", dataset="PURCHASE_REGISTER", by_counterparty=True
+        )
+
+        (supplier,) = call.result["series"]
+        assert supplier["missing"] == 0
+        assert supplier["held_in"] == {"purchase register": 2, "exempt purchases listing": 1}
+
+    async def test_without_the_supplier_a_purchase_file_stands_alone(self, session, case):
+        """Across suppliers, references share no numbering however alike their
+        prefixes look - so nothing else is read in with them."""
+        await _register(session, case, DatasetKind.PURCHASE_REGISTER, [("INV-0101", "Supplier A")])
+        await _register(session, case, DatasetKind.EXEMPT_PURCHASES, [("INV-0102", "Supplier B")])
+
+        call = await _look(session, case, "invoice_sequence", dataset="PURCHASE_REGISTER")
+
+        assert call.result["populations_read"] == ["purchase register"]
+        assert "not_attached" not in call.result
 
 
 class TestTheValidationChecksAreReachable:

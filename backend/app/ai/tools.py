@@ -80,10 +80,6 @@ READING_LIMIT = 25
 SERIES_LIMIT = 30
 ABSENT_LIMIT = 10
 
-#: The registers whose references are the taxpayer's own numbering. Everything
-#: else a register holds is numbered by whoever issued it.
-_OWN_NUMBERING = frozenset({DatasetKind.SALES_REGISTER, DatasetKind.TAXPAYER_EXPORTS})
-
 #: Validation checks listed with their metrics. Past this a listing is an
 #: inventory, and the metrics of sixty checks would crowd out the answer; the
 #: checks named in a call always come back whole.
@@ -484,8 +480,16 @@ async def _invoice_sequence(ctx: ToolContext, args: dict[str, Any]) -> dict[str,
     So the engine reads it, with :func:`app.rules.series.read` - the same
     reading every sequence check makes - and every series, extent and absent
     number in the answer is one this returned.
+
+    **Every file the numbering runs through, whichever was asked about.** It
+    read the export listing on its own when asked about the export listing,
+    and so reported as absent five numbers the sales register held; the chat
+    put them to the auditor as possibly undeclared supplies. Which files share
+    a numbering is :func:`app.rules.populations.numbered_with`'s to say, and
+    each series says which of them holds how many of its numbers.
     """
-    from ..rules.series import read
+    from ..rules.populations import SALES_SIDE, file_name, numbered_with
+    from ..rules.series import parse, read
 
     kind = _dataset_kind(args.get("dataset") or DatasetKind.SALES_REGISTER.value)
     if kind not in REGISTER_DATASETS:
@@ -494,29 +498,39 @@ async def _invoice_sequence(ctx: ToolContext, args: dict[str, Any]) -> dict[str,
     by_counterparty = bool(args.get("by_counterparty"))
 
     rules = await _rule_context(ctx)
-    view = rules.register(kind)
-    if view is None:
+    if rules.register(kind) is None:
         return {
             "dataset": kind.value,
             "series": [],
             "note": "This case holds no such register, or it could not be read.",
         }
-    # An invoice number belongs to a numbering, not to a file: exports are
-    # issued from the sales sequence and listed apart.
-    listed = rules.register(DatasetKind.TAXPAYER_EXPORTS) if kind is DatasetKind.SALES_REGISTER else None
-    populations = [population for population in (view, listed) if population is not None]
-    rows = [row for population in populations for row in population.rows]
+    family = [
+        (other, rules.register(other)) for other in numbered_with(kind, by_counterparty=by_counterparty)
+    ]
+    read_from = [(other, view) for other, view in family if view is not None]
+    unopened = [other for other, view in family if view is None]
 
-    groups: dict[str, list[str | None]] = {}
-    for row in rows:
-        party = (row.counterparty_tax_id or row.counterparty_name or "").strip() if by_counterparty else ""
-        groups.setdefault(party, []).append(row.invoice_number)
+    groups: dict[str, list[tuple[str, str | None]]] = {}
+    for other, view in read_from:
+        for row in view.rows:
+            party = (
+                (row.counterparty_tax_id or row.counterparty_name or "").strip() if by_counterparty else ""
+            )
+            groups.setdefault(party, []).append((file_name(other), row.invoice_number))
 
     found: list[dict[str, Any]] = []
     unnumbered = 0
-    for party, references in groups.items():
-        numbering = read(references)
+    for party, held in groups.items():
+        numbering = read(reference for _, reference in held)
         unnumbered += numbering.unnumbered
+        # Which file holds which of each series' numbers. Counted, so a series
+        # running through two files says so rather than looking like one file
+        # with the other's invoices missing from it.
+        holds: dict[int, dict[str, set[int]]] = {}
+        for name, reference in held:
+            series, parsed = numbering.of(reference), parse(reference)
+            if series is not None and parsed is not None:
+                holds.setdefault(id(series), {}).setdefault(name, set()).add(int(parsed[1]))
         for series in numbering.series:
             numbers = series.numbers
             entry: dict[str, Any] = {
@@ -525,6 +539,10 @@ async def _invoice_sequence(ctx: ToolContext, args: dict[str, Any]) -> dict[str,
                 "last": series.reference(numbers[-1]),
                 "present": len(series),
             }
+            if len(read_from) > 1:
+                entry["held_in"] = {
+                    name: len(found_in) for name, found_in in holds.get(id(series), {}).items()
+                }
             if by_counterparty:
                 entry["counterparty"] = party or "(none stated)"
             if len(series) < 2:
@@ -549,27 +567,25 @@ async def _invoice_sequence(ctx: ToolContext, args: dict[str, Any]) -> dict[str,
             found.append(entry)
 
     found.sort(key=lambda entry: (-entry["present"], entry["series"]))
-    names = (
-        ["sales register", "export listing"] if listed is not None else [kind.value.replace("_", " ").lower()]
-    )
     result: dict[str, Any] = {
         "dataset": kind.value,
-        "populations_read": names,
-        "references_read": len(rows),
+        "populations_read": [file_name(other) for other, _ in read_from],
+        "references_read": sum(len(held) for held in groups.values()),
         "without_a_running_number": unnumbered,
         "series_count": len(found),
         "series": found[:SERIES_LIMIT],
         "how_read": (
             "References are grouped on what precedes the running number, and where a group's "
             "numbers are too far apart to be one sequence, on the leading digits that name a "
-            "series written in digits. Absent numbers lie between the first and last present "
-            "and no line carries them: whether each is a cancelled invoice, an invoice kept "
-            "elsewhere or a supply left out is not something the numbering can say."
+            "series written in digits. Every file listing invoices from the same numbering is "
+            "read with the one asked about, and an absent number is one no line of any of them "
+            "carries: whether each is a cancelled invoice, an invoice kept elsewhere or a "
+            "supply left out is not something the numbering can say."
         ),
     }
     if len(found) > SERIES_LIMIT:
         result["series_not_listed"] = len(found) - SERIES_LIMIT
-    if kind not in _OWN_NUMBERING:
+    if kind not in SALES_SIDE:
         # Said with the reading rather than left to the model, because the
         # figures look the same either way: a supplier numbers every invoice it
         # issues, to every customer, and the numbers between two of its
@@ -580,10 +596,14 @@ async def _invoice_sequence(ctx: ToolContext, args: dict[str, Any]) -> dict[str,
             "an invoice to somebody else - not a missing purchase - unless the register numbers "
             "the purchases itself."
         )
-    if kind is DatasetKind.SALES_REGISTER and listed is None:
-        result["export_listing"] = (
-            "not attached - an export issued from the same sequence would read as absent here"
-        )
+    if unopened:
+        result["not_attached"] = {
+            "files": [file_name(other) for other in unopened],
+            "so": (
+                "These carry the same numbering and are not on the case, so an invoice listed "
+                "only in one of them reads as absent here."
+            ),
+        }
     return result
 
 
@@ -1413,10 +1433,11 @@ _TOOLS: tuple[Tool, ...] = (
             "How a register's invoices are numbered: the series they run in, where each starts "
             "and ends, how many are present and which numbers are absent. Use this whenever "
             "the auditor asks whether invoices are in sequence or whether any are missing - "
-            "never work a numbering out from sample rows. The sales register is read together "
-            "with the export listing, since exports are issued from the same sequence. A "
-            "purchase register's numbers are usually each supplier's own, so ask for it by "
-            "counterparty."
+            "never work a numbering out from sample rows. Every file listing invoices from the "
+            "same numbering is read with the one named - the sales register and the export "
+            "listing together, whichever is asked for - and each series says which file holds "
+            "how many of its numbers. A purchase register's numbers are usually each supplier's "
+            "own, so ask for it by counterparty."
         ),
         parameters={
             "type": "object",

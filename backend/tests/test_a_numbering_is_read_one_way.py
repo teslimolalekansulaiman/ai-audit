@@ -138,6 +138,16 @@ class TestThePatternCheckRunsOnADigitNumbering:
 
         assert got.metrics["populations_read"] == "purchase register"
 
+    def test_the_check_reads_the_files_the_chat_reads(self):
+        """One declaration of which files share a numbering. The chat's lookup
+        reads it; the check reads the same pair, and the two cannot drift."""
+        from app.rules.populations import file_name, numbered_with
+
+        got = _pattern(_context(DOMESTIC + EXPORTS, listed=[250300099]))
+
+        shared = " and ".join(file_name(kind) for kind in numbered_with(DatasetKind.SALES_REGISTER))
+        assert got.metrics["populations_read"] == shared
+
 
 class TestWhatThePatternCheckDidNotCoverIsSaid:
     def test_a_short_series_is_reported_beside_a_pass(self):

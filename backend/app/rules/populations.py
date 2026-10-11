@@ -100,14 +100,66 @@ PURCHASE_POPULATIONS: tuple[PurchasePopulation, ...] = (
     ),
 )
 
-#: The register datasets on the other side, which no purchase population covers.
-SALES_SIDE: frozenset[DatasetKind] = frozenset({DatasetKind.SALES_REGISTER, DatasetKind.TAXPAYER_EXPORTS})
+#: The files the taxpayer lists its own invoices in, and how a sentence names
+#: each: the register datasets on the other side, which no purchase population
+#: covers. Exports are issued from the sequence domestic sales use, and a
+#: taxpayer may keep them in a schedule of their own.
+SALES_POPULATIONS: tuple[tuple[DatasetKind, str], ...] = (
+    (DatasetKind.SALES_REGISTER, "the sales register"),
+    (DatasetKind.TAXPAYER_EXPORTS, "the export listing"),
+)
+
+SALES_SIDE: frozenset[DatasetKind] = frozenset(dataset for dataset, _ in SALES_POPULATIONS)
 
 _BY_DATASET = {population.dataset: population for population in PURCHASE_POPULATIONS}
 
 
 def population_of(dataset: DatasetKind) -> PurchasePopulation | None:
     return _BY_DATASET.get(dataset)
+
+
+def file_name(dataset: DatasetKind) -> str:
+    """A register dataset as a sentence names it, without its article."""
+    named = dict(SALES_POPULATIONS).get(dataset)
+    if named is None:
+        population = population_of(dataset)
+        named = population.label if population is not None else dataset.value.replace("_", " ").lower()
+    return named.removeprefix("the ")
+
+
+def numbered_with(dataset: DatasetKind, *, by_counterparty: bool = False) -> tuple[DatasetKind, ...]:
+    """Every register dataset whose invoices share a numbering with this one's, itself first.
+
+    An invoice number belongs to a numbering, not to a file, and a numbering can
+    run through several files. Read one of them alone and every invoice another
+    holds reads as a gap - which is how a chat answer reported five export
+    numbers as possibly undeclared supplies when the sales register held all
+    five. So whatever reads a numbering reads every file that carries it, and a
+    number is absent only where none of them holds it.
+
+    Which files those are follows from whose numbering it is, and from nothing
+    about any one taxpayer:
+
+    - The taxpayer numbers its own invoices once, whichever of its sales files
+      lists them, so the sales side is one numbering.
+    - A supplier numbers the invoices it issues, and its invoices to this
+      taxpayer can sit in any of the purchase files - but only per supplier.
+      Across suppliers, references share no numbering however alike their
+      prefixes look, so read without the supplier a purchase file stands alone.
+      A filtered copy of another file adds no invoice the other lacks, and is
+      read only where it is the file asked about.
+    """
+    if dataset in SALES_SIDE:
+        family: tuple[DatasetKind, ...] = tuple(kind for kind, _ in SALES_POPULATIONS)
+    elif by_counterparty and population_of(dataset) is not None:
+        family = tuple(
+            population.dataset
+            for population in PURCHASE_POPULATIONS
+            if population.copy_of is None or population.dataset is dataset
+        )
+    else:
+        return (dataset,)
+    return (dataset, *(kind for kind in family if kind is not dataset))
 
 
 def held(ctx: RuleContext) -> list[tuple[PurchasePopulation, RegisterView]]:
