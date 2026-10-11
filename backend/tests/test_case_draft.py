@@ -8,6 +8,7 @@ indistinguishable from a real suggestion.
 """
 
 import json
+import logging
 
 from app.ai.agents import CaseDraftAgent
 from app.ai.case_draft import draft_case
@@ -16,6 +17,7 @@ from app.domain.ksa import validate_ksa_phone, validate_tin, validate_vat_number
 from app.llm import InMemoryTraceSink, LLMService, LLMSettings
 from app.llm.adapters.base import LLMAdapter
 from app.llm.adapters.echo import EchoAdapter
+from app.llm.errors import LLMRequestError
 from app.llm.types import CompletionResult, TokenUsage
 
 CAPABILITIES = "json_output,document_understanding,temperature"
@@ -37,6 +39,22 @@ class ScriptedAdapter(LLMAdapter):
             usage=TokenUsage(input_tokens=1, output_tokens=1),
             finish_reason="stop",
         )
+
+    async def embed(self, request):  # pragma: no cover - not used here
+        raise NotImplementedError
+
+
+class FailingAdapter(LLMAdapter):
+    """Raises the way a gateway that cannot be reached does."""
+
+    name = "failing"
+
+    #: Written to look like the thing a gateway quotes back: the request's own
+    #: authorization header. Nothing in this test may reproduce it.
+    SECRET = "Authorization: Bearer sk-live-must-never-be-logged"
+
+    async def complete(self, request) -> CompletionResult:
+        raise LLMRequestError(f"502 from upstream. Sent: {self.SECRET}")
 
     async def embed(self, request):  # pragma: no cover - not used here
         raise NotImplementedError
@@ -115,6 +133,46 @@ class TestWhenNoModelAnswered:
         assert draft.drafted is False
         assert draft.reason and "No model is configured" in draft.reason
         # The distinguishing property: nothing that looks like a suggestion.
+        assert draft.name == "" and draft.tin == "" and draft.creation_reason == ""
+
+
+class TestWhenTheModelCouldNotBeReached:
+    """The other half of "no draft": the call was made and it failed.
+
+    A model that is not configured and a gateway that refused produce two
+    different sentences, and for a while they did not: both arrived as "the
+    model could not be reached" with nothing to look up, so an operator could
+    not tell a key that had expired from a gateway that was down. The failure
+    type is the smallest fact that separates them, and it is the most that can
+    be said - the message is the gateway's own text, and that can carry the
+    request back.
+    """
+
+    async def test_the_reason_names_the_failure_type(self):
+        draft = await draft_case(CaseDraftAgent(service(FailingAdapter())), seed=1)
+
+        assert draft.drafted is False
+        assert draft.reason and "LLMRequestError" in draft.reason
+        # Still distinguishable from the branch above it.
+        assert "No model is configured" not in draft.reason
+
+    async def test_the_failure_type_is_logged(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="app.ai.case_draft"):
+            await draft_case(CaseDraftAgent(service(FailingAdapter())), seed=1)
+
+        assert any("LLMRequestError" in record.getMessage() for record in caplog.records)
+
+    async def test_the_gateways_own_words_reach_neither_the_form_nor_the_log(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="app.ai.case_draft"):
+            draft = await draft_case(CaseDraftAgent(service(FailingAdapter())), seed=1)
+
+        # Rule 7. The type is actionable; the message is the request quoted back.
+        assert FailingAdapter.SECRET not in (draft.reason or "")
+        assert all(FailingAdapter.SECRET not in record.getMessage() for record in caplog.records)
+
+    async def test_nothing_that_looks_like_a_suggestion_is_offered(self):
+        draft = await draft_case(CaseDraftAgent(service(FailingAdapter())), seed=1)
+
         assert draft.name == "" and draft.tin == "" and draft.creation_reason == ""
 
 

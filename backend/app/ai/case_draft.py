@@ -13,6 +13,7 @@ and a size that is not one of the three is replaced. A draft is a starting point
 on a form, not a finding, and it is labelled as such wherever it is shown.
 """
 
+import logging
 import random
 from dataclasses import dataclass, field
 
@@ -20,6 +21,8 @@ from ..domain.gastat import ACTIVITIES, ACTIVITIES_BY_CODE
 from ..domain.status import TaxpayerSize
 from .agents import CaseDraftAgent
 from .parsing import parse_object
+
+logger = logging.getLogger(__name__)
 
 #: Kept small so the prompt stays cheap: the model picks from the divisions an
 #: audited trader plausibly registers under, not the whole ISIC catalogue.
@@ -118,8 +121,24 @@ async def draft_case(agent: CaseDraftAgent, *, seed: int | None = None) -> CaseD
             sizes=", ".join(member.value for member in TaxpayerSize),
             seed=rng.choice(_SEEDS),
         )
-    except Exception:
-        return CaseDraft(drafted=False, reason="The model could not be reached. Fill the form by hand.")
+    except Exception as error:  # noqa: BLE001 - a model being unavailable is not a crash
+        # The type, never the message. A gateway's error text can quote the
+        # request back, and rule 7 keeps that out of a log; the type alone
+        # separates a gateway that refused from one that was not there, which
+        # is the distinction an operator is actually trying to make.
+        #
+        # It is said on the form as well as in the log because this failure
+        # used to be recorded nowhere at all: the auditor was told the model
+        # could not be reached and there was no reference, no type and no line
+        # to look up, so "the gateway is down" and "the key was rejected"
+        # arrived as the same sentence. Naming it where the auditor already is
+        # means they can report the cause without anybody reading a log.
+        kind = type(error).__name__
+        logger.warning("The case draft could not be run: %s", kind)
+        return CaseDraft(
+            drafted=False,
+            reason=f"The model could not be reached ({kind}). Fill the form by hand.",
+        )
 
     payload = parse_object(text)
     if payload is None or payload.get("stand_in"):
