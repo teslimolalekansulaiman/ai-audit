@@ -871,6 +871,9 @@ async def _challenge(
         prompts.CHALLENGER,
         case_ref=context.case.case_number,
         agent="challenger",
+        # Its own role, so a deployment can price the argument against a
+        # finding separately from the finding.
+        role=ModelRole.CHALLENGE,
         fields={
             "round_number": record.opened_round,
             "hypothesis": f"{explanation.statement}\nPrediction: {explanation.prediction}",
@@ -1072,7 +1075,7 @@ def _store(
 def _role_for(specialist: SpecialistRole) -> ModelRole:
     return {
         SpecialistRole.INVESTIGATOR: ModelRole.AUDIT_REASONING,
-        SpecialistRole.CHALLENGER: ModelRole.AUDIT_REASONING,
+        SpecialistRole.CHALLENGER: ModelRole.CHALLENGE,
         SpecialistRole.EVIDENCE_REVIEWER: ModelRole.DOCUMENT_ANALYSIS,
         SpecialistRole.VAT_LAWYER: ModelRole.RAG_GENERATION,
     }[specialist]
@@ -1111,6 +1114,7 @@ async def _complete(
     case_ref: str,
     agent: str,
     fields: dict[str, Any],
+    role: ModelRole = ModelRole.AUDIT_REASONING,
 ) -> dict[str, Any]:
     """One model call, returning parsed JSON.
 
@@ -1119,7 +1123,7 @@ async def _complete(
     would treat as reasoning.
     """
     result = await llm.complete(
-        role=ModelRole.AUDIT_REASONING,
+        role=role,
         messages=template.render(case_id=case_ref, **fields),
         requires=requires(Capability.JSON_OUTPUT),
         json_output=True,

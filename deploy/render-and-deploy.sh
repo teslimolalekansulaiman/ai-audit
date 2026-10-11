@@ -292,6 +292,12 @@ spec:
             # recomputed and four guards over the answer. Blank: the default.
             - name: LLM_ROLE_CASE_CHAT_MODEL
               value: "${CHAT_MODEL}"
+            # Proposing explanations for a flag. Blank: the default serves it.
+            - name: LLM_ROLE_HYPOTHESIS_MODEL
+              value: "${HYPOTHESIS_MODEL}"
+            # Arguing a hypothesis is wrong. Blank: the default serves it.
+            - name: LLM_ROLE_CHALLENGE_MODEL
+              value: "${CHALLENGE_MODEL}"
             - name: LLM_CONTEXT_WINDOW
               value: "${CONTEXT_LENGTH}"
             - name: LLM_MAX_OUTPUT_TOKENS

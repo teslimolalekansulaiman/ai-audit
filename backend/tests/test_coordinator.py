@@ -426,7 +426,10 @@ def test_each_specialist_resolves_to_its_own_model_role():
 
     assert coordinator._role_for(SpecialistRole.EVIDENCE_REVIEWER) is ModelRole.DOCUMENT_ANALYSIS
     assert coordinator._role_for(SpecialistRole.INVESTIGATOR) is ModelRole.AUDIT_REASONING
-    assert coordinator._role_for(SpecialistRole.CHALLENGER) is ModelRole.AUDIT_REASONING
+    # Split out so the argument against a finding can be priced apart from
+    # the finding - and so a deployment choosing a lighter model for it has
+    # to choose that, rather than getting it by moving the reasoning.
+    assert coordinator._role_for(SpecialistRole.CHALLENGER) is ModelRole.CHALLENGE
     assert coordinator._role_for(SpecialistRole.VAT_LAWYER) is ModelRole.RAG_GENERATION
 
 

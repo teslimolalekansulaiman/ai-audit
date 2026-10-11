@@ -76,6 +76,24 @@ class ModelRole(StrEnum):
     #: trips a guard costs two calls and gains nothing, and the guards already
     #: report what they caught.
     CASE_CHAT = "CASE_CHAT_MODEL"
+    #: Proposing explanations for a flag the deterministic layer raised.
+    #:
+    #: Split from AUDIT_REASONING because it is the cheaper half of the
+    #: reasoning: it receives a computed summary and never a register, its
+    #: output is stored apart from every measured value so it can never be
+    #: mistaken for a measurement, and a shape it cannot produce returns nothing
+    #: and leaves the round standing without a hypothesis.
+    HYPOTHESIS = "HYPOTHESIS_MODEL"
+    #: Arguing that a hypothesis is wrong, from the claim and the evidence
+    #: alone - never the reasoning that produced the claim.
+    #:
+    #: Its own role so a deployment can price it separately, and the thing to
+    #: know before doing so: this is the quality control on every finding, and
+    #: it fails quietly. A weak challenge is indistinguishable from a
+    #: hypothesis that survived scrutiny, so a model too small for it makes the
+    #: findings read better while making them worse. The unchallenged rate is
+    #: the number to watch.
+    CHALLENGE = "CHALLENGE_MODEL"
     EMBEDDING = "EMBEDDING_MODEL"
 
 
@@ -121,4 +139,6 @@ GENERATION_ROLES: tuple[ModelRole, ...] = (
     ModelRole.CLASSIFICATION,
     ModelRole.SAMPLE_DRAFTING,
     ModelRole.CASE_CHAT,
+    ModelRole.HYPOTHESIS,
+    ModelRole.CHALLENGE,
 )

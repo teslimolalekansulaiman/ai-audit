@@ -59,21 +59,21 @@ class TestNoFindingReadsAsASubtraction:
         notes = (here / "credit_notes.py").read_text(encoding="utf-8")
 
         # A colon, where what follows breaks the figure down.
-        assert "f\"of {sar(expected)}: {sar(gross)} of gross sales" in bank
+        assert 'f"of {sar(expected)}: {sar(gross)} of gross sales' in bank
         # A comma and a relative clause, where one figure qualifies another.
         assert "gives {sar(expected)}, which is {sar(abs(difference))} apart" in ledger
         assert "on the line reads {sar(row.total_incl_vat)}, which is " in math
         assert "came to {sar(gross)}, which is {sar(excess)} more " in notes
 
     def test_a_word_between_them_is_left_alone(self):
-        """"SAR 1,200.00 - a difference of SAR 50.00" is not ambiguous: the
+        """ "SAR 1,200.00 - a difference of SAR 50.00" is not ambiguous: the
         article blocks the minus reading. The rule is about figures that abut,
         not about hyphens near money, and a guard that caught these too would
         be rewriting sentences that read perfectly well."""
         math = (pathlib.Path("app/rules/spec_rules") / "vat_math.py").read_text(encoding="utf-8")
 
         assert "- a difference of" in math
-        assert not MONEY_HYPHEN_MONEY.search("f\"{sar(a)} - a difference of {sar(b)}\"")
+        assert not MONEY_HYPHEN_MONEY.search('f"{sar(a)} - a difference of {sar(b)}"')
 
 
 class TestTheCaptionUnderTheArticles:
@@ -82,9 +82,9 @@ class TestTheCaptionUnderTheArticles:
         rendered "Article 50 Article 51 - provisions this may engage", which
         reads as a range continuing the citation - the opposite of the
         disclaimer it is."""
-        panel = pathlib.Path(
-            "../frontend/src/components/investigation/ReconciliationTab.tsx"
-        ).read_text(encoding="utf-8")
+        panel = pathlib.Path("../frontend/src/components/investigation/ReconciliationTab.tsx").read_text(
+            encoding="utf-8"
+        )
 
         assert "- provisions this may engage" not in panel
         assert "provisions this may engage, not a basis for a finding" in panel

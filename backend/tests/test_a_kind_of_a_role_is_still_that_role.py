@@ -87,9 +87,7 @@ class TestARuleWrittenBeforeTheKindExisted:
 
     @staticmethod
     def _billed(role: AccountRole):
-        return ledger(
-            [account("1200", "Trade receivables", debit=D("2000.00"), credit=D("0.00"), role=role)]
-        )
+        return ledger([account("1200", "Trade receivables", debit=D("2000.00"), credit=D("0.00"), role=role)])
 
     def test_the_finer_role_is_read_by_the_rule_that_asks_for_the_parent(self):
         """Confirming an account as a domestic receivable rather than a

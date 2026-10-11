@@ -74,6 +74,8 @@ case "${ENVIRONMENT}" in
     CLASSIFY_MODEL=""
     DRAFTING_MODEL=""
     CHAT_MODEL=""
+    HYPOTHESIS_MODEL=""
+    CHALLENGE_MODEL=""
     EMBEDDING_BASE_URL=""
     # Blank: the sidecar is localhost and needs no credential.
     EMBEDDING_SECRET=""
@@ -294,6 +296,23 @@ case "${ENVIRONMENT}" in
     # costs two calls and gains nothing, and the guards already report what
     # they caught.
     CHAT_MODEL=claude-sonnet-4-6
+    # Proposing explanations for a flag, split out of AUDIT_REASONING so the
+    # two halves of the reasoning can be priced apart. It is given a computed
+    # summary and never a register, and its output is stored apart from every
+    # measured value, so a weaker proposal is a weaker explanation and never a
+    # wrong figure.
+    HYPOTHESIS_MODEL=claude-sonnet-5-5
+    # Arguing that a hypothesis is wrong, from the claim and the evidence alone.
+    #
+    # The lightest model here, and the one place in this file where that choice
+    # is not self-correcting. A thin challenge does not error and does not look
+    # thin: it reads exactly like a hypothesis that survived scrutiny, so this
+    # setting can make the findings read better while making them worse.
+    #
+    # Watch how often a hypothesis comes through unchallenged, and read a few
+    # challenges rather than counting them. If they stop biting, this is the
+    # line to put back - claude-sonnet-5-5 beside the hypothesis it argues with.
+    CHALLENGE_MODEL=claude-haiku-5-5
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens

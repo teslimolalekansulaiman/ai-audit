@@ -173,6 +173,8 @@ substitutions:
   _DRAFTING_MODEL: ''
   _CLASSIFY_MODEL: ''
   _CHAT_MODEL: ''
+  _HYPOTHESIS_MODEL: ''
+  _CHALLENGE_MODEL: ''
   # How many HTTP requests one instance takes at once. This is a web server
   # concurrency: the app container serves the frontend, the uploads and the REST
   # API, and starving those to protect the model would be the wrong trade.
@@ -360,6 +362,8 @@ steps:
       - 'DRAFTING_MODEL=${_DRAFTING_MODEL}'
       - 'CLASSIFY_MODEL=${_CLASSIFY_MODEL}'
       - 'CHAT_MODEL=${_CHAT_MODEL}'
+      - 'HYPOTHESIS_MODEL=${_HYPOTHESIS_MODEL}'
+      - 'CHALLENGE_MODEL=${_CHALLENGE_MODEL}'
       - 'CONCURRENCY=${_CONCURRENCY}'
       - 'CONTEXT_LENGTH=${_CONTEXT_LENGTH}'
       - 'DB_SECRET=${_DB_SECRET}'

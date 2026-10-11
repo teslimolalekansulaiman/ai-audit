@@ -55,7 +55,13 @@ class TestSelectingIt:
 
 class TestWhichModelAnswers:
     def test_it_has_a_default_so_a_key_is_the_only_thing_needed(self):
-        assert settings().resolve_model(ModelRole.AUDIT_REASONING).model == "claude-opus-5"
+        # Named empty on purpose. The test environment sets LLM_DEFAULT_MODEL,
+        # and a default model an operator named outranks this one - which is
+        # the whole point of a default and was, for a while, the opposite of
+        # what happened.
+        resolved = settings(llm_default_model="").resolve_model(ModelRole.AUDIT_REASONING)
+
+        assert resolved.model == "claude-opus-5"
 
     def test_the_operator_can_name_another(self):
         resolved = settings(anthropic_model="claude-sonnet-5").resolve_model(ModelRole.AUDIT_REASONING)

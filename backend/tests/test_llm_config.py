@@ -34,6 +34,8 @@ class TestRoleResolution:
             llm_role_sample_drafting_model="humain-small",
             llm_role_classification_model="humain-fast",
             llm_role_case_chat_model="humain-chat",
+            llm_role_hypothesis_model="humain-proposer",
+            llm_role_challenge_model="humain-sceptic",
             llm_embedding_model="humain-embed",
         )
         assert {role: settings.resolve_model(role).model for role in ModelRole} == {
@@ -44,6 +46,8 @@ class TestRoleResolution:
             ModelRole.SAMPLE_DRAFTING: "humain-small",
             ModelRole.CLASSIFICATION: "humain-fast",
             ModelRole.CASE_CHAT: "humain-chat",
+            ModelRole.HYPOTHESIS: "humain-proposer",
+            ModelRole.CHALLENGE: "humain-sceptic",
             ModelRole.EMBEDDING: "humain-embed",
         }
 
@@ -60,6 +64,8 @@ class TestRoleResolution:
             ModelRole.SAMPLE_DRAFTING,
             ModelRole.CLASSIFICATION,
             ModelRole.CASE_CHAT,
+            ModelRole.HYPOTHESIS,
+            ModelRole.CHALLENGE,
             ModelRole.EMBEDDING,
         }
         assert named == set(ModelRole), "a role was added; give it a variable above"
@@ -204,9 +210,7 @@ class TestReadiness:
         monkeypatch.setenv("LLM_CAPABILITIES", "json_output,tool_calling")
         llm_config.get_llm_settings.cache_clear()
         try:
-            conversation = (await client.get("/api/llm/readiness")).json()["capabilities"][
-                "conversation"
-            ]
+            conversation = (await client.get("/api/llm/readiness")).json()["capabilities"]["conversation"]
         finally:
             llm_config.get_llm_settings.cache_clear()
 

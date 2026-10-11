@@ -158,7 +158,7 @@ class FlagHypothesisAgent(Agent):
 
     spec = AgentSpec(
         name="flag_hypothesis",
-        role=ModelRole.AUDIT_REASONING,
+        role=ModelRole.HYPOTHESIS,
         prompt=prompts.FLAG_HYPOTHESIS,
         requires=requires(Capability.JSON_OUTPUT),
     )

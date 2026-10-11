@@ -271,9 +271,9 @@ class TestTheDropAnythingZoneIsOff:
     """
 
     def _tab(self) -> str:
-        return pathlib.Path(
-            "../frontend/src/components/investigation/DataDocumentsTab.tsx"
-        ).read_text(encoding="utf-8")
+        return pathlib.Path("../frontend/src/components/investigation/DataDocumentsTab.tsx").read_text(
+            encoding="utf-8"
+        )
 
     def test_it_is_off(self):
         assert "const SHOW_THE_DROP_ZONE = false" in self._tab()

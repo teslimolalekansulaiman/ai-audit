@@ -186,6 +186,8 @@ class LLMSettings(BaseSettings):
     llm_role_classification_model: str = ""
     llm_role_sample_drafting_model: str = ""
     llm_role_case_chat_model: str = ""
+    llm_role_hypothesis_model: str = ""
+    llm_role_challenge_model: str = ""
     llm_embedding_model: str = ""
     llm_embedding_dimensions: int | None = None
     #: Texts per embedding request.
@@ -400,6 +402,8 @@ class LLMSettings(BaseSettings):
             ModelRole.CLASSIFICATION: self.llm_role_classification_model,
             ModelRole.SAMPLE_DRAFTING: self.llm_role_sample_drafting_model,
             ModelRole.CASE_CHAT: self.llm_role_case_chat_model,
+            ModelRole.HYPOTHESIS: self.llm_role_hypothesis_model,
+            ModelRole.CHALLENGE: self.llm_role_challenge_model,
             ModelRole.EMBEDDING: self.llm_embedding_model,
         }[role]
 
@@ -411,12 +415,27 @@ class LLMSettings(BaseSettings):
     _DEFAULT_ANTHROPIC_MODEL = "claude-opus-5"
 
     def _platform_model(self) -> str:
+        """What the operator named on the target itself. Never a default.
+
+        The built-in default moved out of here to :meth:`_platform_default`,
+        because this is read before LLM_DEFAULT_MODEL and a default that
+        outranks a setting is not a default - it is an override nobody asked
+        for. On the Anthropic target it silently shadowed every deployment's
+        GENERATION_MODEL: the value was rendered into the service, read by the
+        settings, and lost to a constant two lines further down.
+        """
         if self.llm_target is LLMTarget.ANTHROPIC:
-            return self.anthropic_model or self._DEFAULT_ANTHROPIC_MODEL
+            return self.anthropic_model
         if self.llm_target is LLMTarget.HUMAIN:
             return self.humain_model
         if self.llm_target is LLMTarget.ECHO:
             return self.llm_default_model or "echo-model"
+        return ""
+
+    def _platform_default(self) -> str:
+        """The last resort, so a key alone is still enough to start."""
+        if self.llm_target is LLMTarget.ANTHROPIC:
+            return self._DEFAULT_ANTHROPIC_MODEL
         return ""
 
     def _platform_capabilities(self) -> str:
@@ -439,6 +458,7 @@ class LLMSettings(BaseSettings):
             or self._role_model_env(role)
             or self._platform_model()
             or self.llm_default_model
+            or self._platform_default()
             or ""
         )
         if not model:

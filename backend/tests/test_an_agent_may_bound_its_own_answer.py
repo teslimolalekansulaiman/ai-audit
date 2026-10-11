@@ -137,10 +137,17 @@ class TestTheDraftHasItsOwnRole:
         assert on_it == {"case_draft"}
 
     def test_no_audit_work_moved_onto_it(self):
-        """The reasoning that produces findings stays where it was."""
+        """Nothing that reasons about an audit landed on the drafting role.
+
+        The hypothesis agent has since been given a role of its own, so that it
+        can be priced apart from the reasoning that produces findings. What
+        matters here is unchanged: it is not on the role whose whole point is
+        that nothing depends on it.
+        """
         from app.ai.agents import EvidenceReviewerAgent, FlagHypothesisAgent
 
-        assert FlagHypothesisAgent.spec.role is ModelRole.AUDIT_REASONING
+        assert FlagHypothesisAgent.spec.role is ModelRole.HYPOTHESIS
+        assert FlagHypothesisAgent.spec.role is not ModelRole.SAMPLE_DRAFTING
         assert EvidenceReviewerAgent.spec.role is ModelRole.DOCUMENT_ANALYSIS
 
     def test_the_probe_covers_it(self):

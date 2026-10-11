@@ -143,7 +143,7 @@ class TestTheAccusationIsTheAuditors:
 
 class TestWhatTheRecordContributes:
     def test_the_letters_are_named_and_dated_rather_than_counted(self):
-        """"Three letters" and "a reminder, an escalation and a letter to the
+        """ "Three letters" and "a reminder, an escalation and a letter to the
         chief executive" are the same number and not the same record."""
         body = compose().body
         assert "Escalation to the CEO, sent 2025-07-02" in body
@@ -155,9 +155,7 @@ class TestWhatTheRecordContributes:
     def test_a_request_with_no_itemised_asks_says_so_rather_than_reporting_zero(self):
         """Zero outstanding on a request nobody itemised would read as a
         taxpayer who answered everything."""
-        body = compose(
-            requests=[corr.NoticeRequest("R-002", date(2025, 6, 1), 0, 0, [])]
-        ).body
+        body = compose(requests=[corr.NoticeRequest("R-002", date(2025, 6, 1), 0, 0, [])]).body
         assert "no itemised list was recorded" in body
         assert "0 of 0" not in body
 
@@ -235,23 +233,19 @@ class TestTheGate:
         position on the silence, and a notice published ahead of the decision
         that justifies it is a notice ahead of its own basis."""
         await _overdue(session, case_id)
-        record, reason = await notice.draft(
-            session, uuid.UUID(str(case_id)), allegation=ALLEGATION
-        )
+        record, reason = await notice.draft(session, uuid.UUID(str(case_id)), allegation=ALLEGATION)
         assert record is None
         assert reason == notice.NO_BASIS
 
     async def test_the_refusal_names_the_next_step_rather_than_the_failed_condition(self):
-        """"No determination exists" is a fact about a table. The auditor needs
+        """ "No determination exists" is a fact about a table. The auditor needs
         to know which screen to open."""
         assert "Open the decision" in notice.NO_BASIS
 
     async def test_with_one_recorded_it_composes(self, session, case_id):
         request = await _overdue(session, case_id)
         await _decide(session, case_id, request)
-        record, reason = await notice.draft(
-            session, uuid.UUID(str(case_id)), allegation=ALLEGATION
-        )
+        record, reason = await notice.draft(session, uuid.UUID(str(case_id)), allegation=ALLEGATION)
         assert record is not None, reason
         assert record.kind is CorrespondenceType.PUBLIC_NOTICE
         assert record.status is CorrespondenceStatus.DRAFT
@@ -264,9 +258,7 @@ class TestTheGate:
         assert record is None
         assert "does not write that sentence" in reason
 
-    async def test_a_live_request_alongside_a_dead_one_is_shown_and_does_not_veto(
-        self, session, case_id
-    ):
+    async def test_a_live_request_alongside_a_dead_one_is_shown_and_does_not_veto(self, session, case_id):
         """An additional ask raised last month does not un-silence a taxpayer
         who ignored the opening one for the whole standard. Refusing there would
         be declining as a safe default."""
@@ -279,9 +271,7 @@ class TestTheGate:
         assert "REQ-002" in found.undecided
         assert "REQ-001" not in found.undecided
 
-    @pytest.mark.parametrize(
-        "position", [PenaltyPosition.NOT_APPLICABLE, PenaltyPosition.TO_BE_DETERMINED]
-    )
+    @pytest.mark.parametrize("position", [PenaltyPosition.NOT_APPLICABLE, PenaltyPosition.TO_BE_DETERMINED])
     async def test_the_penalty_position_does_not_gate_publication(self, session, case_id, position):
         """Publication and penalty are different consequences, and this platform
         holds no theory connecting them. Requiring a referral before a notice
@@ -301,9 +291,7 @@ class TestTheGate:
 
 
 class TestWhatTheProspectShows:
-    async def test_the_record_comes_back_even_when_no_notice_may_be_composed(
-        self, session, case_id
-    ):
+    async def test_the_record_comes_back_even_when_no_notice_may_be_composed(self, session, case_id):
         """An auditor told only "not yet" learns nothing about how far the case
         has got, and the undecided list is what says how to get there."""
         await _overdue(session, case_id)
