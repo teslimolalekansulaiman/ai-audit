@@ -34,6 +34,9 @@ case "${ENVIRONMENT}" in
     # to a default is a target nobody chose.
     # Nothing to offer: this environment already runs on the sidecar, so a
     # choice between it and itself is not one.
+    # What the sidecar image holds. This environment serves generation and
+    # embeddings from it, so it holds both.
+    SIDECAR_MODELS="bge-m3 gemma3:4b"
     LOCAL_MODELS=""
     LOCAL_GENERATION_MODEL=""
     LOCAL_CAPABILITIES=""
@@ -142,8 +145,22 @@ case "${ENVIRONMENT}" in
     # so this is for showing the platform runs without a gateway, and for a
     # trial where nothing may leave the deployment. It is not the setting to
     # audit on.
+    # Only what this environment offers: generation is hosted, so the image
+    # carries the local profile's two and not the one stable runs on.
+    SIDECAR_MODELS="bge-m3 qwen3:4b"
     LOCAL_MODELS=true
-    LOCAL_GENERATION_MODEL=gemma3:4b
+    # Qwen for the Arabic. The register descriptions this classifies are
+    # Arabic, and that is eighty per cent of a sweep's calls - so the model
+    # that reads them well at four billion parameters is worth more here than
+    # a larger one that reads them adequately and takes twice as long.
+    #
+    # Four billion and not more, deliberately. Inference here is on two of
+    # this service's four CPUs, and a slow enough model does not merely make a
+    # round long: the requests queue, the eight the service can hold fill up,
+    # and Cloud Run answers everything else with "Rate exceeded" until they
+    # drain. Size is a availability question on this deployment, not only a
+    # quality one.
+    LOCAL_GENERATION_MODEL=qwen3:4b
     # Narrower than the hosted set, and deliberately so. A small model does not
     # do what the hosted ones do, and a capability declared against one that
     # cannot is an error on every call rather than a quieter answer:

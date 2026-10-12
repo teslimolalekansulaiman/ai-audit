@@ -111,9 +111,54 @@ class TestTheFileCanActuallyBeRead:
     def test_dev_reads_back_the_models_it_offers(self):
         values = self.environment("dev")
 
-        assert values.get("LOCAL_GENERATION_MODEL") == "gemma3:4b"
+        assert values.get("LOCAL_GENERATION_MODEL") == "qwen3:4b"
         assert values.get("LOCAL_EMBEDDING_MODEL") == "bge-m3"
         assert values.get("LOCAL_EMBEDDING_BATCH_SIZE") == "64"
+
+
+class TestTheImageHoldsWhatIsOffered:
+    """A model offered but not in the image is the worst shape of failure here.
+
+    The switch takes, the screen agrees, and every call fails on a model that
+    is not there - which reads as the local models being broken rather than as
+    an image built without them. The two are set in different files and nothing
+    but this connects them.
+    """
+
+    WANTED = ("SIDECAR_MODELS", "LOCAL_MODELS", "LOCAL_GENERATION_MODEL", "LOCAL_EMBEDDING_MODEL")
+
+    def environment(self, name: str) -> dict[str, str]:
+        import subprocess
+
+        body = ENVIRONMENTS[: ENVIRONMENTS.index("\nesac") + len("\nesac")]
+        echoes = "\n".join(f'printf "{v}=%s\\n" "${{{v}-}}"' for v in self.WANTED)
+        done = subprocess.run(
+            ["bash", "-c", f"set -u\nENVIRONMENT={name}\n{body}\n{echoes}\n"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert done.returncode == 0, done.stderr
+        return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+
+    def test_every_environment_says_what_its_image_holds(self):
+        blocks = re.findall(r"^  [a-z]+\)$", ENVIRONMENTS, re.M)
+
+        assert len(re.findall(r"^    SIDECAR_MODELS=", ENVIRONMENTS, re.M)) == len(blocks)
+
+    def test_the_model_a_profile_offers_is_in_the_image(self):
+        for name in ("stable", "dev"):
+            values = self.environment(name)
+            if values.get("LOCAL_MODELS") != "true":
+                continue
+            held = values["SIDECAR_MODELS"].split()
+            assert values["LOCAL_GENERATION_MODEL"] in held, name
+            assert values["LOCAL_EMBEDDING_MODEL"] in held, name
+
+    def test_the_image_is_what_the_build_is_given(self):
+        """Per environment, not one default for both - stable serves from this
+        image and dev only offers from it, and they hold different models."""
+        assert "_MODELS=${SIDECAR_MODELS}" in (DEPLOY / "deploy.sh").read_text()
 
 
 class TestWhatTheRendererWrites:
