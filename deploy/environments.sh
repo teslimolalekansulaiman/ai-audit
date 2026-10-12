@@ -167,7 +167,7 @@ case "${ENVIRONMENT}" in
     # What the screen calls each of them. Named here because a provider's name
     # written into the application is the one thing the adapter layer exists to
     # keep out of it.
-    LOCAL_PROFILE_NAME=On this deployment
+    LOCAL_PROFILE_NAME="On this deployment"
     HOSTED_PROFILE_NAME=Hosted
     # Blank deliberately. The SDK reaches Anthropic without a base URL, and the
     # setting that would override it is ANTHROPIC_GATEWAY_URL - which exists

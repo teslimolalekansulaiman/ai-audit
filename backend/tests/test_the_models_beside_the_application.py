@@ -59,6 +59,63 @@ class TestEveryEnvironmentDecidesDeliberately:
                 assert declared("HOSTED_PROFILE_NAME")[index].strip().strip('"')
 
 
+class TestTheFileCanActuallyBeRead:
+    """Sourced, not parsed. `bash -n` reads this file as syntactically valid
+    whatever is in it, and the thing that broke a deploy was syntactically
+    perfect: a value with spaces and no quotes around it assigns the first word
+    and runs the rest as a command. The build failed in forty-seven seconds
+    with "this: command not found", and nothing before it had looked.
+    """
+
+    #: Read back by name rather than by eval: the point is to run the file, not
+    #: to write another shell puzzle on top of it.
+    WANTED = (
+        "LOCAL_MODELS",
+        "LOCAL_GENERATION_MODEL",
+        "LOCAL_CAPABILITIES",
+        "LOCAL_PROFILE_NAME",
+        "HOSTED_PROFILE_NAME",
+        "LOCAL_EMBEDDING_MODEL",
+        "LOCAL_EMBEDDING_BATCH_SIZE",
+        "LOCAL_EMBEDDING_CONCURRENCY",
+    )
+
+    def environment(self, name: str) -> dict[str, str]:
+        """Runs the assignments and reads the variables back.
+
+        Only as far as `esac`: the tail of the file asks gcloud for the project
+        and exits where there is none, which would take this shell with it. The
+        assignments are what broke and the assignments are what this runs.
+        """
+        import subprocess
+
+        body = ENVIRONMENTS[: ENVIRONMENTS.index("\nesac") + len("\nesac")]
+        echoes = "\n".join(f'printf "{v}=%s\\n" "${{{v}-}}"' for v in self.WANTED)
+        done = subprocess.run(
+            ["bash", "-c", f"set -u\nENVIRONMENT={name}\n{body}\n{echoes}\n"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert done.returncode == 0, done.stderr
+        return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+
+    def test_dev_reads_back_the_names_it_was_given(self):
+        """A name with a space in it is the case that broke, so it is the case
+        that is checked."""
+        values = self.environment("dev")
+
+        assert values.get("LOCAL_PROFILE_NAME") == "On this deployment"
+        assert values.get("HOSTED_PROFILE_NAME") == "Hosted"
+
+    def test_dev_reads_back_the_models_it_offers(self):
+        values = self.environment("dev")
+
+        assert values.get("LOCAL_GENERATION_MODEL") == "gemma3:4b"
+        assert values.get("LOCAL_EMBEDDING_MODEL") == "bge-m3"
+        assert values.get("LOCAL_EMBEDDING_BATCH_SIZE") == "64"
+
+
 class TestWhatTheRendererWrites:
     def test_every_generation_role_is_cleared_by_name(self):
         """The failure this prevents looks like success: a role left set asks
