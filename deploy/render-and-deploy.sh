@@ -191,6 +191,13 @@ if [ "${LOCAL_MODELS}" = "true" ]; then
   PROFILES="${PROFILES}\"llm_target\": \"openai_compatible\""
   PROFILES="${PROFILES}, \"llm_default_model\": \"${LOCAL_GENERATION_MODEL}\""
   PROFILES="${PROFILES}, \"llm_capabilities\": \"${LOCAL_CAPABILITIES}\""
+  # What this endpoint will take at once, which is not what the work wants.
+  # The sidecar answers one request at a time; the sweep screens twelve
+  # batches together because they are independent of each other. Sent twelve,
+  # eleven queue, and the round takes as long as the queue rather than as long
+  # as the model - which reads as the local models being slow when it is the
+  # deployment asking for a parallelism they never had.
+  PROFILES="${PROFILES}, \"llm_max_concurrency\": ${LOCAL_MAX_CONCURRENCY}"
   if [ -n "${LOCAL_EMBEDDING_MODEL}" ]; then
     # Embeddings move with it, as a set. The model decides whether retrieval
     # reaches anything - a corpus is found only by a query embedded under the

@@ -27,6 +27,7 @@ from ..domain.legal_basis import reference_for
 from ..domain.money import MaterialityPolicy, quantise
 from ..domain.spreadsheet import SpreadsheetError, checksum, inspect_workbook
 from ..ingest.mapper import Mapping
+from ..llm.config import get_llm_settings
 from ..models import AuditCase, CaseDocument, Taxpayer
 from ..rules import recon_bridges  # noqa: F401 - registers the builders this screen asks after
 from ..rules.coverage import DocumentCoverage
@@ -4145,7 +4146,7 @@ async def _hypotheses(
     """
     from ..observability import current_trace_id
 
-    gate = asyncio.Semaphore(HYPOTHESIS_CONCURRENCY)
+    gate = asyncio.Semaphore(get_llm_settings().at_most(HYPOTHESIS_CONCURRENCY))
     done = 0
 
     async def ask(state, flag) -> tuple[uuid.UUID, str, uuid.UUID | None]:

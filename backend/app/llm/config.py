@@ -162,6 +162,22 @@ class LLMSettings(BaseSettings):
     llm_max_output_tokens: int | None = None
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 2
+    #: The most calls this deployment's generation endpoint will take at once,
+    #: or 0 for no ceiling of its own.
+    #:
+    #: A ceiling and not a setting of the number: each place that runs work in
+    #: parallel has its own reasoning about how much its workload wants - the
+    #: sweep screens twelve batches together because they are independent, the
+    #: basis lookups go four at a time because they are not - and that reasoning
+    #: does not change with the endpoint. What changes is how many the endpoint
+    #: can take, which is a property of the endpoint.
+    #:
+    #: It exists because the models served beside the application answer one
+    #: request at a time. Twelve sent at once do not fail there; eleven of them
+    #: queue, and the round takes as long as the queue rather than as long as
+    #: the model - which reads as the local models being slow when it is the
+    #: deployment asking for a parallelism they never had.
+    llm_max_concurrency: int = 0
     llm_fallback_model: str = ""
     llm_context_window: int | None = None
 
@@ -414,6 +430,7 @@ class LLMSettings(BaseSettings):
             "llm_capabilities",
             "llm_reasoning_effort",
             "llm_max_output_tokens",
+            "llm_max_concurrency",
             "llm_timeout_seconds",
             "llm_context_window",
             "llm_fallback_model",
@@ -451,6 +468,16 @@ class LLMSettings(BaseSettings):
     )
 
     PROFILE_FIELDS: ClassVar[frozenset[str]] = GENERATION_FIELDS | EMBEDDING_FIELDS
+
+    def at_most(self, wanted: int) -> int:
+        """``wanted``, or what this deployment's endpoint will take.
+
+        Called where work is about to be run in parallel, so the number the
+        caller reasoned about is the one that applies unless a deployment has
+        said its endpoint is narrower.
+        """
+        ceiling = self.llm_max_concurrency
+        return wanted if ceiling <= 0 else max(1, min(wanted, ceiling))
 
     def profiles(self) -> dict[str, dict[str, Any]]:
         """Every alternative this deployment offers, by name."""

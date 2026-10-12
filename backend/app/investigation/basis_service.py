@@ -31,6 +31,7 @@ from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..llm.config import get_llm_settings
 from ..llm.service import LLMService
 from ..rag import indexing, versioning
 from . import basis, basis_store, checks
@@ -199,7 +200,7 @@ async def _ensure(
             found[check.code]["source"] = "RETRIEVED"
         return found
 
-    gate = asyncio.Semaphore(CONCURRENCY)
+    gate = asyncio.Semaphore(get_llm_settings().at_most(CONCURRENCY))
 
     async def establish(check: checks.Check) -> tuple[str, basis.Basis]:
         async with gate:

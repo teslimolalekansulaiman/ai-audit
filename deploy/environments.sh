@@ -37,6 +37,7 @@ case "${ENVIRONMENT}" in
     LOCAL_MODELS=""
     LOCAL_GENERATION_MODEL=""
     LOCAL_CAPABILITIES=""
+    LOCAL_MAX_CONCURRENCY=0
     LOCAL_EMBEDDING_MODEL=""
     LOCAL_EMBEDDING_BATCH_SIZE=64
     LOCAL_EMBEDDING_CONCURRENCY=1
@@ -148,6 +149,12 @@ case "${ENVIRONMENT}" in
     # cannot is an error on every call rather than a quieter answer:
     # reasoning_controls and tool_calling are both left off.
     LOCAL_CAPABILITIES=json_output
+    # One, because the sidecar serves one at a time - OLLAMA_NUM_PARALLEL is 1
+    # and it holds two of this service's four CPUs. It is a ceiling on what the
+    # endpoint will take, not a replacement for the numbers the work reasoned
+    # about: each place that runs calls in parallel keeps its own, and this
+    # lowers them where the endpoint is narrower.
+    LOCAL_MAX_CONCURRENCY=1
     # Retrieval moves with generation, so that choosing the local models means
     # the whole round runs here. bge-m3 is already in the sidecar's image, and
     # it is what the stable environment's corpus was built with.

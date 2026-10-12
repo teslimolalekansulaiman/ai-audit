@@ -84,6 +84,7 @@ from ..investigation.models import (
 )
 from ..investigation.orchestrator import build_rule_context
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from ..llm.config import get_llm_settings
 from ..models import AuditCase, Taxpayer
 from ..probes import engine as probe_engine
 from ..probes.spec import Probe, ProbeField, ProbeStatus, SpecError
@@ -163,7 +164,7 @@ MAX_PROVISIONS = 4
 CONCURRENCY = 12
 
 
-async def _in_parallel(jobs: Sequence[Awaitable[Any]], limit: int = CONCURRENCY) -> list[Any]:
+async def _in_parallel(jobs: Sequence[Awaitable[Any]], limit: int | None = None) -> list[Any]:
     """Runs independent work at the same time, a few at a time.
 
     The sweep's three stages are ordered - screen, then work out how, then read
@@ -175,6 +176,12 @@ async def _in_parallel(jobs: Sequence[Awaitable[Any]], limit: int = CONCURRENCY)
     Call count is unchanged. This is the same work, waited on once instead of
     seventy times.
     """
+    # The number above is what this work wants; the deployment says what its
+    # endpoint will take. They are different questions and only the second
+    # changes with the models: twelve at once is right against a gateway and
+    # eleven of them queueing against a single-slot sidecar, where the round
+    # then takes as long as the queue rather than as long as the model.
+    limit = get_llm_settings().at_most(CONCURRENCY if limit is None else limit)
     if not jobs:
         return []
     gate = asyncio.Semaphore(limit)
