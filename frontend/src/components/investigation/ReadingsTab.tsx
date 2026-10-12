@@ -35,7 +35,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ComponentType } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { count } from '../../investigation/display'
-import type { ReadingQuestion, ReadingRule, ReadingsView, Readiness } from '../../investigation/types'
+import type { NextRun, ReadingQuestion, ReadingRule, ReadingsView, Readiness } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AccountRoles } from './AccountRoles'
 import { ActivityProfilePanel } from './ActivityProfile'
@@ -85,8 +85,8 @@ const IMPORTS = 'Imports'
 /** Whatever the desk needs to run a round from its header. */
 export interface RunControl {
   hasRounds: boolean
-  /** The number the next round will carry. */
-  nextRound: number
+  /** What the next run will be - planning, or which of the two rounds - as the server decides it. */
+  next: NextRun | null
   /** Whether there is anything to run against, and what to say if not. */
   readiness: Readiness
   isRunning: boolean
@@ -413,16 +413,24 @@ function Progress({
         {run ? (
           <button
             type="button"
-            disabled={run.isRunning || !run.readiness.can_run}
+            disabled={run.isRunning || !run.readiness.can_run || Boolean(run.next?.refused)}
             onClick={run.onRunRound}
+            title={run.next?.refused || run.next?.reason || undefined}
             className="min-h-10 rounded-xl border border-slate-900 bg-slate-900 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {run.isRunning ? 'Running…' : `Run round ${run.nextRound}`}
+            {run.isRunning ? 'Running…' : runLabel(run.next)}
           </button>
         ) : null}
       </div>
     </section>
   )
+}
+
+/** The run button's words: planning, or which of the two rounds it starts. */
+function runLabel(next: NextRun | null): string {
+  if (!next) return 'Run round'
+  if (next.refused) return 'Both rounds run'
+  return next.planning ? 'Run planning' : `Run ${next.label.toLowerCase()}`
 }
 
 function RailItem({

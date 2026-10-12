@@ -88,6 +88,11 @@ class Brief:
     text: str
     #: Whether there is anything on the case to investigate at all.
     usable: bool
+    #: The documents the return's lines call for, as ``<line>|<DOCUMENT>`` -
+    #: the only things a decision in the report may name.
+    candidates: tuple[str, ...] = ()
+    #: The return's lines, by key - the only things evidence may be added for.
+    populations: tuple[str, ...] = ()
 
 
 async def build(
@@ -109,6 +114,7 @@ async def build(
         .scalars()
         .all()
     )
+    weighing, candidates, populations = _return_evidence(round_.evidence_assessment or {})
     sections = [
         _the_case(context, await business_service.read(session, case_id)),
         _documents(datasets, rules, context),
@@ -118,13 +124,83 @@ async def build(
         await _not_run(session, round_),
         _comparisons(context),
         await _readings(session, case_id),
+        weighing,
         _raised(raised, context),
     ]
     text = "\n\n".join(section for section in sections if section)
-    return Brief(text=text, usable=bool(datasets))
+    return Brief(text=text, usable=bool(datasets), candidates=candidates, populations=populations)
 
 
 # ----------------------------------------------------------------- sections
+#: Where the case stands on a document a line needs, as the brief says it.
+_HOLDING = {
+    "HELD": "on the case",
+    "OUTSTANDING": "asked for and not yet received",
+    "BELOW_THRESHOLD": "not asked for: the line is below the planning threshold",
+    "SET_ASIDE": "set aside",
+}
+
+
+def _return_evidence(assessment: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """The documents the return's lines call for, as candidates to weigh.
+
+    Read off the assessment the round made - every figure is the return's or
+    the engine's - with each document the case does not hold named as a
+    candidate the report can decide about, and each line by the key an
+    addition must use.
+    """
+    populations = [entry for entry in assessment.get("populations") or [] if isinstance(entry, dict)]
+    nil = [str(entry) for entry in assessment.get("nil") or []]
+    if not populations and not nil:
+        return "", (), ()
+    lines = [
+        "Evidence the return's lines call for",
+        "Each line of the return is tested against its own evidence. The platform proposes the "
+        "documents below from the lines alone; which of them this case actually needs is for you to "
+        "weigh in the report's evidence section. A line is named by the key in square brackets.",
+    ]
+    if assessment.get("materiality"):
+        lines.append(
+            f"- Materiality: SAR {_as_money(assessment['materiality'])} "
+            f"({assessment.get('materiality_basis') or 'as the platform sets it'}). A line whose tax at "
+            "stake is below a quarter of it is listed and not asked about."
+        )
+    candidates: list[str] = []
+    for population in populations:
+        key = str(population.get("key") or "")
+        figures = "; ".join(
+            f"{name} SAR {_as_money(population[field])}"
+            for field, name in (("amount", "value"), ("vat", "VAT"), ("adjustment", "adjustment"))
+            if population.get(field) not in (None, "", "0", "0.00")
+        )
+        lines.append(
+            f"- [{key}] {population.get('treatment_label') or population.get('treatment')}"
+            + (f", worded '{population['label']}'" if population.get("label") else "")
+            + (f": {figures}" if figures else "")
+            + f". At stake SAR {_as_money(population.get('at_stake'))} ({population.get('at_stake_basis')}); "
+            + f"priority {(population.get('priority') or 'none - below threshold').lower()}."
+        )
+        for need in population.get("needs") or []:
+            state = need.get("state")
+            if state == "TO_REQUEST":
+                candidate = f"{key}|{need.get('document')}"
+                candidates.append(candidate)
+                lines.append(f"    candidate {candidate}: {need.get('label')} - {need.get('procedure')}")
+            else:
+                lines.append(f"    {need.get('label')}: {_HOLDING.get(state, str(state).lower())}")
+    if nil:
+        lines.append("- Nil on this return, so nothing to evidence: " + "; ".join(nil) + ".")
+    return "\n".join(lines), tuple(candidates), tuple(str(p.get("key") or "") for p in populations)
+
+
+def _as_money(value: object) -> str:
+    """A stored figure, written as money - stored as text, so read as a decimal first."""
+    try:
+        return f"{Decimal(str(value)):,.2f}"
+    except (ArithmeticError, ValueError):
+        return str(value)
+
+
 def _the_case(context: CaseContext, profile) -> str:
     facts = context.case
     lines = [

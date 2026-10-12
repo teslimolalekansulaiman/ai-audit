@@ -1,5 +1,5 @@
 import {
-  OUTCOME_LABELS, OUTCOME_STYLES, SEVERITY_STYLES, count, humanise, sar,
+  OUTCOME_LABELS, OUTCOME_STYLES, SEVERITY_STYLES, count, humanise, sar, sinceRound,
 } from '../../investigation/display'
 import type { FlagRow, Reassessment, Recommendation } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
@@ -78,7 +78,7 @@ export function IssueCard({
             {reassessment && !reassessment.firstSeen && reassessment.whatChanged ? (
               <p className="mt-1.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
                 <span className="font-medium text-slate-500">
-                  Since round {flag.roundNumber - 1} ·{' '}
+                  {sinceRound(flag.roundNumber)} ·{' '}
                 </span>
                 {reassessment.whatChanged}
               </p>

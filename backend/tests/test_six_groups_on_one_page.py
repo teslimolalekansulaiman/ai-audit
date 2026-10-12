@@ -80,7 +80,8 @@ class TestTheRail:
     async def test_a_case_with_no_round_is_an_empty_page_not_an_error(self, client, case_id):
         body = await page(client, case_id)
 
-        assert body["round_number"] == 0
+        # No round: null, not 0. Round 0 is planning, a round like any other.
+        assert body["round_number"] is None
         assert body["counts"]["to_decide"] == 0
 
     async def test_an_unknown_case_is_not_found(self, client):

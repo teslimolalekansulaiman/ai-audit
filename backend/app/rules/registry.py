@@ -121,6 +121,48 @@ class RegisterView:
     sign_settled: "Settlement | None" = None
 
 
+@dataclass(frozen=True, slots=True)
+class ReturnLineView:
+    """One row of a return box as the form states it - see :class:`app.ingest.returns.ReturnLine`."""
+
+    code: str
+    label: str
+    amount: Decimal | None
+    adjustment: Decimal | None
+    vat: Decimal | None
+    #: The rate the row itself states, as a fraction; None where it states none.
+    rate: Decimal | None = None
+    #: "column" or "label" where a rate was stated, "" where none was.
+    rate_source: str = ""
+    row_number: int = 0
+    #: True where the line is the box itself, because the return was read
+    #: before its rows were kept apart. Its figures are the box's, and nothing
+    #: about the rows behind them is known.
+    whole_box: bool = False
+
+
+def return_lines(stored: Sequence[Mapping] | None) -> tuple[ReturnLineView, ...]:
+    """A box's rows as stored on it, read back as lines. Empty where none were kept."""
+
+    def figure(value: object) -> Decimal | None:
+        return None if value in (None, "") else Decimal(str(value))
+
+    return tuple(
+        ReturnLineView(
+            code=str(entry.get("code") or ""),
+            label=str(entry.get("label") or ""),
+            amount=figure(entry.get("amount")),
+            adjustment=figure(entry.get("adjustment")),
+            vat=figure(entry.get("vat")),
+            rate=figure(entry.get("rate")),
+            rate_source=str(entry.get("rate_source") or ""),
+            row_number=int(entry.get("row") or 0),
+        )
+        for entry in stored or ()
+        if isinstance(entry, Mapping)
+    )
+
+
 @dataclass(slots=True)
 class ReturnView:
     dataset_id: object
@@ -138,12 +180,44 @@ class ReturnView:
     #: empty, and the two comparisons that needed the figure declined for want
     #: of a side the file had stated all along.
     unread: tuple[str, ...] = ()
+    #: Each box's rows as the form states them, by box key. Empty for a box
+    #: read before its rows were kept apart; :meth:`lines` then stands the box
+    #: in for its one line.
+    box_lines: dict[str, tuple[ReturnLineView, ...]] = field(default_factory=dict)
+    #: Each box's adjustments, where the form carries an adjustment column.
+    adjustments: dict[str, Decimal | None] = field(default_factory=dict)
 
     def amount(self, key: str) -> Decimal | None:
         return self.amounts.get(key)
 
     def vat(self, key: str) -> Decimal | None:
         return self.vats.get(key)
+
+    def adjustment(self, key: str) -> Decimal | None:
+        return self.adjustments.get(key)
+
+    def lines(self, key: str) -> tuple[ReturnLineView, ...]:
+        """The rows a box is made of, or the box itself where its rows were not kept.
+
+        Never empty for a box the return states: a check reading lines reads
+        the box as one line rather than reading nothing, and says so through
+        :attr:`ReturnLineView.whole_box`.
+        """
+        kept = self.box_lines.get(key)
+        if kept:
+            return kept
+        if key not in self.amounts and key not in self.vats:
+            return ()
+        return (
+            ReturnLineView(
+                code="",
+                label=key.replace("_", " "),
+                amount=self.amounts.get(key),
+                adjustment=self.adjustments.get(key),
+                vat=self.vats.get(key),
+                whole_box=True,
+            ),
+        )
 
     @property
     def read_every_row(self) -> bool:

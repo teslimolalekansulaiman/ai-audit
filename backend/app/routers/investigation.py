@@ -998,7 +998,11 @@ async def run_investigation_round(
         await _read_beyond_the_checks(session, case, round_.round_number, llm, deposits_read=True)
 
         progress.step(case_id, "finalise", "Recording the result on the case")
-        await services.advance_status(session, case, "ROUND_COMPLETED")
+        await services.advance_status(
+            session,
+            case,
+            "PLANNING_COMPLETED" if round_.trigger is RoundTrigger.PLANNING else "ROUND_COMPLETED",
+        )
         # Stopped and stored here rather than only in the finally, because the
         # response below is built from the round and a finally runs after it.
         # Recorded there alone, every round would report its own timings as
@@ -1237,7 +1241,7 @@ async def raise_hypothesis(
     await service.record_event(
         session,
         case_id=case_id,
-        round_number=record.opened_round or None,
+        round_number=record.opened_round if record.round_id is not None else None,
         event_type=EventType.INVESTIGATION_RUN,
         title=f"Question raised: {record.signal_statement[:120]}",
         detail={"hypothesis_id": str(record.id), "origin": record.origin.value},
@@ -1273,7 +1277,7 @@ async def decide_hypothesis(
     await service.record_event(
         session,
         case_id=case_id,
-        round_number=record.opened_round or None,
+        round_number=record.opened_round if record.round_id is not None else None,
         event_type=EventType.AGENT_FINDING_REVIEWED,
         title=f"Question {record.state.value.lower()}: {record.signal_statement[:100]}",
         detail={
@@ -3307,7 +3311,7 @@ async def raise_from_relationship(
     await service.record_event(
         session,
         case_id=case_id,
-        round_number=record.opened_round or None,
+        round_number=record.opened_round if record.round_id is not None else None,
         event_type=EventType.INVESTIGATION_RUN,
         title=f"Question raised from a relationship: {record.signal_statement[:120]}",
         detail={"hypothesis_id": str(record.id), "origin": record.origin.value, "probe_id": str(probe_id)},

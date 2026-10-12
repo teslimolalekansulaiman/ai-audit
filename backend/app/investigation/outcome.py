@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.money import MaterialityPolicy, quantise
 from ..models import CaseDocument
 from ..rules.rulebook import blocking_severities
-from . import citing, service
+from . import citing, service, stages
 from . import schemas as S
 from .enums import (
     FINDING_STATUS_LABELS,
@@ -203,7 +203,7 @@ def _confirmed_impact(findings: list[S.FindingOut]) -> Decimal | None:
 
 
 async def _investigation_performed(
-    session: AsyncSession, case_id: uuid.UUID, rounds: int
+    session: AsyncSession, case_id: uuid.UUID, rounds: int, *, planned: bool = False
 ) -> tuple[list[str], list[str]]:
     """What was reviewed, and the evidence it was reviewed against."""
     datasets = (
@@ -215,6 +215,11 @@ async def _investigation_performed(
         )
     ).all()
     performed = [
+        *(
+            ["Planning performed: the VAT return assessed and the evidence it calls for proposed."]
+            if planned
+            else []
+        ),
         f"{rounds} investigation round(s) executed over the data on file.",
     ]
     for kind, count, rows in sorted(datasets, key=lambda d: d[0].value):
@@ -558,11 +563,15 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
     materiality = MaterialityPolicy()
     finalized = await current_outcome(session, case_id)
     history = await _history(session, case_id)
-    rounds = (
-        await session.scalar(
-            select(func.count(InvestigationRound.id)).where(InvestigationRound.case_id == case_id)
+    # The two rounds, not planning: planning tests nothing the taxpayer was
+    # asked about, and a report counting it would claim a round of testing that
+    # never happened.
+    rounds = await stages.numbered_rounds(session, case_id)
+    planned = await session.scalar(
+        select(func.count(InvestigationRound.id)).where(
+            InvestigationRound.case_id == case_id, InvestigationRound.round_number == stages.PLANNING_ROUND
         )
-    ) or 0
+    )
 
     round_ = await service.resolve_round(session, case_id, None)
     if round_ is None:
@@ -586,7 +595,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             status=OutcomeStatus.IN_PROGRESS,
             status_label=STATUS_LABELS[OutcomeStatus.IN_PROGRESS],
             version=len(history),
-            round_number=0,
+            round_number=None,
             materiality=materiality.describe(),
             counters=S.OutcomeCounters(
                 open_flags=0,
@@ -643,7 +652,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             # No decision, or one that defers: the investigation has not closed it.
             unresolved.append(issue)
     reconciliations = await _reconciliation_summary(session, case_id, round_.round_number)
-    performed, reviewed = await _investigation_performed(session, case_id, rounds)
+    performed, reviewed = await _investigation_performed(session, case_id, rounds, planned=bool(planned))
     outstanding = await _outstanding_evidence(session, case_id)
 
     # The auditor's decision is authoritative: a flag they have resolved or
@@ -689,6 +698,23 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             overlapping_reconciliations=sum(
                 1 for r in reconciliations if r.status is ReconciliationStatus.OVERLAPPING
             ),
+        ),
+        # A warning, not a stop: a case can close on planning - the taxpayer
+        # sent nothing, say - and that is the auditor's call. But nothing the
+        # taxpayer was asked for has been tested, and the outcome says so.
+        *(
+            [
+                S.FinalizeWarning(
+                    code="PLANNING_ONLY",
+                    message=(
+                        "Only planning has run. The checks covered what the documents on the case "
+                        "support; no investigation round has tested what the taxpayer was asked for."
+                    ),
+                    count=1,
+                )
+            ]
+            if rounds == 0
+            else []
         ),
     ]
 

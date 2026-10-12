@@ -389,7 +389,7 @@ class Group:
 
 @dataclass(frozen=True, slots=True)
 class Page:
-    round_number: int = 0
+    round_number: int | None = None
     #: The denominator every exposure share is read against. None where no VAT
     #: return has been attached, and then nothing on the page is banded - which
     #: is stated rather than defaulted, because a page silently grading

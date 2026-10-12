@@ -21,6 +21,7 @@ from ..llm import LLMService
 from . import schemas as S
 from .enums import EventType
 from .models import AgentFinding, AgentRun, InvestigationRound
+from .stages import NOTHING_IN_PLANNING, PLANNING_ROUND
 
 
 async def latest_run(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> AgentRun | None:
@@ -45,6 +46,8 @@ async def view(
     unavailable = None
     if snapshot is None or snapshot.round is None:
         unavailable = "Run an investigation round first - there is nothing measured to investigate yet."
+    elif open_anomalies == 0 and snapshot.round.round_number == PLANNING_ROUND:
+        unavailable = NOTHING_IN_PLANNING
     elif open_anomalies == 0:
         unavailable = "Nothing in this round fell outside its expected band, so there is nothing to explain."
 

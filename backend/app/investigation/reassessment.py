@@ -53,6 +53,7 @@ from .enums import (
     ResponseState,
 )
 from .models import AuditFlag, FlagDecision, FlagState, RequestItem
+from .stages import PLANNING_ROUND
 
 #: How an auditor's recorded decision lands in the outcome vocabulary. The two
 #: auditor-only outcomes can be reached this way and no other.
@@ -310,8 +311,12 @@ async def for_round(session: AsyncSession, case_id: uuid.UUID, round_id: uuid.UU
 async def _previous_states(
     session: AsyncSession, flag_ids: Sequence[uuid.UUID], round_number: int
 ) -> dict[uuid.UUID, FlagState]:
-    """Each issue as it stood in the most recent round before this one."""
-    if round_number <= 1:
+    """Each issue as it stood in the most recent round before this one.
+
+    Planning included: an issue raised there and still open in Round 1 is the
+    same issue, and what changed since is what the taxpayer sent in between.
+    """
+    if round_number <= PLANNING_ROUND:
         return {}
     rows = (
         await session.execute(

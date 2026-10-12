@@ -82,6 +82,10 @@ def vat_math_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
     comparison against another document. Every figure in it is one the taxpayer
     wrote on the same form; a difference here is an addition error, not a
     difference of population, and no rounding allowance applies to it.
+
+    The return is all it reads, and all it requires: declared as needing both
+    registers as well, it reported "not run" on every case holding only the
+    return, over arithmetic the return alone settles.
     """
     declared = ctx.vat_return()
     if declared is None:
@@ -95,6 +99,14 @@ def vat_math_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
     output = _declared_output_vat(declared)
     inputs = _declared_input_vat(declared)
+    if output is None and inputs is None:
+        return not_run(
+            "The return states the VAT on none of its sales or purchase boxes, so its net cannot be "
+            "recomputed from them."
+        )
+    # One side stated and the other not is a return with nothing on that side:
+    # a sales-only return recomputes from its sales.
+    output, inputs = output or ZERO, inputs or ZERO
     corrections = _first_stated(declared, "previous_period_corrections") or ZERO
     carried = _first_stated(declared, "credit_carried_forward") or ZERO
 
@@ -102,6 +114,20 @@ def vat_math_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
     difference = net - expected
     if rule.tolerance.allows(difference, abs(expected)):
         return passed(1, output=str(output), input=str(inputs), net=str(net))
+    # The tax on imported services is due and recoverable at once. Where the
+    # form adds it to the tax due as well as to the purchases' tax, the net
+    # follows from that reading instead, and the copy is held to whichever of
+    # the two it matches rather than failed for following the other.
+    reverse = declared.vat("imports_reverse_charge") or ZERO
+    if reverse and rule.tolerance.allows(net - (expected + reverse), abs(expected + reverse)):
+        return passed(
+            1,
+            output=str(output),
+            input=str(inputs),
+            net=str(net),
+            reverse_charge=str(reverse),
+            reading="the reverse-charge VAT counted as due as well as recoverable",
+        )
 
     return failures(
         [

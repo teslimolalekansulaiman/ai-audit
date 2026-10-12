@@ -3,7 +3,7 @@ import { useModalDismiss } from '../../hooks/useModalDismiss'
 import { investigationApi } from '../../investigation/api'
 import {
   APPLICABILITY_LABELS, OUTCOME_LABELS, OUTCOME_STYLES, RULE_STATUS_STYLES,
-  SEVERITY_STYLES, count, humanise, sar, sidesOf,
+  SEVERITY_STYLES, count, humanise, sar, sidesOf, sinceRound,
 } from '../../investigation/display'
 import type {
   AskKind, AuditorDecisionKind, Citation, DocumentKindOption, FlagDetail, FlagRow, IssueAsk,
@@ -206,7 +206,7 @@ export function IssueDetailPanel({
           {detail ? (
             <>
               {reassessment && !reassessment.firstSeen && reassessment.whatChanged ? (
-                <Notice>{`Since round ${flag.roundNumber - 1}: ${reassessment.whatChanged}`}</Notice>
+                <Notice>{`${sinceRound(flag.roundNumber)}: ${reassessment.whatChanged}`}</Notice>
               ) : null}
 
               {/* 1. What was found, and everything that found it. The checks

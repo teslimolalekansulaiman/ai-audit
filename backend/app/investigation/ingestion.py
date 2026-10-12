@@ -695,6 +695,8 @@ def _ingest_vat_return(
                 amount=entry.amount,
                 vat=entry.vat,
                 raw_label=entry.raw_label,
+                adjustment=entry.adjustment,
+                lines=[line.to_json() for line in entry.lines],
             )
         )
     dataset.total_amount = parsed.amount("total_sales")
@@ -706,6 +708,55 @@ def _ingest_vat_return(
             f"Only {document.filename} / {sheet.sheet_name} was read. Two returns for one period "
             f"cannot be added together, so {extra} was left out. Reassign or exclude it."
         )
+
+
+async def reread_return_lines(session: AsyncSession, dataset: Dataset) -> bool:
+    """Fills in the rows of a return read before its rows were kept apart.
+
+    A return parsed earlier holds each box as one figure, so a sale to a
+    government body and an ordinary sale at 15% are one number to it. The file
+    is still on the case, so it is read again and the rows written onto the
+    boxes it already holds - only where every box comes back exactly as it was,
+    because a round that analysed this dataset must keep reading the figures it
+    read. Anything else is left as it is, and the boxes stand in for their rows.
+    """
+    if dataset.kind is not DatasetKind.VAT_RETURN or dataset.parse_status is ParseStatus.FAILED:
+        return False
+    boxes = list(
+        (await session.execute(select(VatReturnBox).where(VatReturnBox.dataset_id == dataset.id))).scalars()
+    )
+    if not boxes or any(box.lines for box in boxes):
+        return False
+    source = next(iter(dataset.sources or []), {}) or {}
+    try:
+        document_id = uuid.UUID(str(source.get("document_id") or dataset.document_id))
+    except (TypeError, ValueError):
+        return False
+    document = await session.get(CaseDocument, document_id)
+    if document is None:
+        return False
+    try:
+        parsed = parse_vat_return(document.data, source.get("sheet_name") or dataset.sheet_name)
+    except Exception:  # noqa: BLE001 - a file that no longer reads keeps its boxes as they are
+        return False
+    if parsed.error:
+        return False
+
+    def same(left: Decimal | None, right: Decimal | None) -> bool:
+        if left is None or right is None:
+            return left is right
+        return quantise(left) == quantise(right)
+
+    for box in boxes:
+        entry = parsed.boxes.get(box.box_key)
+        if entry is None or not same(entry.amount, box.amount) or not same(entry.vat, box.vat):
+            return False
+    for box in boxes:
+        entry = parsed.boxes[box.box_key]
+        box.lines = [line.to_json() for line in entry.lines]
+        box.adjustment = entry.adjustment
+    await session.flush()
+    return True
 
 
 #: How each tabular kind is read. One entry per kind whose file is a table with

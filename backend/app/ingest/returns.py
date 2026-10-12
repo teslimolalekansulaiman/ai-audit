@@ -28,7 +28,11 @@ a fabricated finding carrying a fabricated amount.
 
 A form that splits one box across sub-rows - 1.1, 1.2, 1.3 for the standard rate
 at 15%, at 5% and on government supplies - has those summed back into the box
-the schema holds, because that is what the box means.
+the schema holds, because that is what the box means. Each sub-row is also kept
+as a line of its own, with its adjustment and the rate it states: a sale to a
+government body, a sale at the reduced rate and an ordinary sale at 15% are one
+box on the form and three different things to evidence, and a sum is all a
+reader of the box would otherwise ever see.
 
 What could not be matched is reported rather than dropped.
 """
@@ -46,6 +50,50 @@ from .workbook import is_blank_row, read_sheet, to_date, to_text
 
 
 @dataclass(slots=True)
+class ReturnLine:
+    """One row of the return as the form states it, before its box adds it up.
+
+    Kept because a box is a sum of different things. Box 1 on the current form
+    is three rows - the standard rate, the reduced rate and supplies to
+    government bodies - and each is evidenced differently, so a figure for the
+    box alone cannot say what to ask for.
+    """
+
+    #: The number the form gives the row - "1.3" - or "" where it numbers none.
+    code: str
+    #: The row's own words, in whichever language it was filed in.
+    label: str
+    amount: Decimal | None
+    #: The form's correction to the amount, where it carries an adjustment
+    #: column. None where it carries none, which is not the same as zero.
+    adjustment: Decimal | None
+    vat: Decimal | None
+    #: The rate the row states, as a fraction, from a rate column or from its
+    #: own wording ("%15"). None where it states none: a rate assumed here
+    #: would be checked against itself.
+    rate: Decimal | None
+    #: Where the rate was read from: "column", "label", or "" where unstated.
+    rate_source: str
+    row_number: int
+
+    def to_json(self) -> dict:
+        return {
+            "code": self.code,
+            "label": self.label,
+            "amount": _text(self.amount),
+            "adjustment": _text(self.adjustment),
+            "vat": _text(self.vat),
+            "rate": _text(self.rate),
+            "rate_source": self.rate_source,
+            "row": self.row_number,
+        }
+
+
+def _text(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+@dataclass(slots=True)
 class BoxValue:
     box: VatBox
     amount: Decimal | None
@@ -55,6 +103,15 @@ class BoxValue:
     #: Further rows summed into this box, where the form split it across
     #: sub-rows such as 1.1 and 1.2. Empty when the box was one line.
     component_rows: list[int] = field(default_factory=list)
+    #: Every row that reached this box, in the order the form states them -
+    #: one where the box is one line, several where the form split it.
+    lines: list[ReturnLine] = field(default_factory=list)
+
+    @property
+    def adjustment(self) -> Decimal | None:
+        """The box's adjustments, where any line states one."""
+        stated = [line.adjustment for line in self.lines if line.adjustment is not None]
+        return sum(stated, Decimal("0")) if stated else None
 
 
 @dataclass(slots=True)
@@ -132,6 +189,52 @@ def _code_of(cell: object) -> str | None:
     if match is None:
         return None
     return match.group(1) if match.group(1) in BOXES_BY_CODE else None
+
+
+def _line_code_of(cell: object) -> str:
+    """The row's own number as the form writes it - "1.3" - or "" where it is none.
+
+    Kept whole, where :func:`_code_of` keeps only the box: which line of a box
+    a row is matters once the lines are evidenced apart.
+    """
+    if cell is None:
+        return ""
+    text = normalise_digits(str(cell).strip())
+    match = _BOX_NUMBER.match(text)
+    if match is None or match.group(1) not in BOXES_BY_CODE:
+        return ""
+    return text
+
+
+#: A percentage written into a row's wording: "%15", "15%", "(5 %)", "٪15".
+_PERCENT = re.compile(r"(?:%\s*(\d{1,2}(?:[.,]\d{1,2})?))|(?:(\d{1,2}(?:[.,]\d{1,2})?)\s*%)")
+
+
+def _rate_in_label(label: str) -> Decimal | None:
+    """The rate a row's own wording states, as a fraction, where it states one.
+
+    A percentage is a pattern, so this is read and never inferred: "Standard
+    rate sales %15" states 15%, and "Standard rated sales" states nothing.
+    """
+    text = normalise_digits(label or "").replace("٪", "%")
+    found = _PERCENT.search(text)
+    if found is None:
+        return None
+    digits = (found.group(1) or found.group(2)).replace(",", ".")
+    return (Decimal(digits) / 100).normalize()
+
+
+def _rate_in_cell(cell: object) -> Decimal | None:
+    """A rate column's cell as a fraction: 0.15, 15 and "15%" are all 15%."""
+    if cell is None:
+        return None
+    text = normalise_digits(str(cell).strip()).replace("٪", "%").replace("%", "").strip()
+    value = money(text)
+    if value is None or value < 0:
+        return None
+    if value > 1:
+        return (value / 100).normalize() if value <= 100 else None
+    return value.normalize()
 
 
 #: Aliases that are a bare box number. Matched exactly, never as words: the
@@ -332,6 +435,9 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
     # Gathered first, because which column is the VAT is a property of the
     # sheet and cannot be settled a row at a time.
     pending: list[tuple[VatBox, int, str, dict[int, Decimal]]] = []
+    #: Each pending row's own number, adjustment and rate cell, by its index
+    #: in `pending` - read off the row while it is in hand.
+    extras: list[tuple[str, Decimal | None, object]] = []
 
     for index, row in enumerate(rows, start=1):
         if is_blank_row(row):
@@ -375,15 +481,30 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
             if column not in structural and money(cell) is not None
         }
         pending.append((box, index, label or box.label, cells))
+        code = (
+            _line_code_of(row[number_column])
+            if number_column is not None and number_column < len(row)
+            else ""
+        )
+        adjustment_column = header.get("adjustment") if header else None
+        adjustment = (
+            money(row[adjustment_column])
+            if adjustment_column is not None and adjustment_column < len(row)
+            else None
+        )
+        rate_column = header.get("rate") if header else None
+        rate_cell = row[rate_column] if rate_column is not None and rate_column < len(row) else None
+        extras.append((code, adjustment, rate_cell))
 
     skip = set() if header else _rate_columns([cells for _, _, _, cells in pending])
 
-    for box, index, label, cells in pending:
+    for (box, index, label, cells), (code, adjustment, rate_cell) in zip(pending, extras, strict=True):
         amount, vat = _figures(box, cells, header, skip)
+        line = _line(code, label, amount, adjustment, vat, rate_cell, cells, skip, index)
         existing = parsed.boxes.get(box.key)
         if existing is None:
             parsed.boxes[box.key] = BoxValue(
-                box=box, amount=amount, vat=vat, row_number=index, raw_label=label
+                box=box, amount=amount, vat=vat, row_number=index, raw_label=label, lines=[line]
             )
             continue
         # A form that splits the box across sub-rows reports the box as their
@@ -392,6 +513,7 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
         existing.amount = _add(existing.amount, amount)
         existing.vat = _add(existing.vat, vat)
         existing.component_rows.append(index)
+        existing.lines.append(line)
 
     if not parsed.boxes:
         parsed.error = _nothing_recognised(parsed)
@@ -432,6 +554,37 @@ def _nothing_recognised(parsed: ParsedVatReturn) -> str:
         f"{len(parsed.unmatched_rows)} line(s) carrying figures were read and none named a box: "
         f"{quoted}{tail}. A return is identified by its box numbers or its box names, so check "
         "the right worksheet is assigned to this slot."
+    )
+
+
+def _line(
+    code: str,
+    label: str,
+    amount: Decimal | None,
+    adjustment: Decimal | None,
+    vat: Decimal | None,
+    rate_cell: object,
+    cells: dict[int, Decimal],
+    skip: set[int],
+    index: int,
+) -> ReturnLine:
+    """One row as a line of its box, with the rate it states and where it says it."""
+    rate, source = _rate_in_cell(rate_cell), "column"
+    if rate is None and skip:
+        # A rate column the sheet did not head, found by its values.
+        stated = [cells[column] for column in sorted(skip) if column in cells]
+        rate = _rate_in_cell(stated[0]) if stated else None
+    if rate is None:
+        rate, source = _rate_in_label(label), "label"
+    return ReturnLine(
+        code=code,
+        label=label,
+        amount=amount,
+        adjustment=adjustment,
+        vat=vat,
+        rate=rate,
+        rate_source=source if rate is not None else "",
+        row_number=index,
     )
 
 

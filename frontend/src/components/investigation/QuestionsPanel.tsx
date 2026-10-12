@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { PRIORITY_STYLES, documentLabel, humanise, sar } from '../../investigation/display'
+import { PRIORITY_STYLES, documentLabel, humanise, roundPhrase, sar } from '../../investigation/display'
 import { STATE_LABEL, STATE_TONE } from '../../investigation/questionStates'
 import type {
   DocumentKindOption, Hypothesis, HypothesisState, Investigated, InvestigationView,
@@ -900,7 +900,7 @@ function InvestigatorCard({
   if (report.declined) {
     return (
       <Notice tone="warn">
-        The investigator did not report on round {report.roundNumber}: {report.declined}
+        The investigator did not report on {roundPhrase(report.roundNumber) || 'this case'}: {report.declined}
       </Notice>
     )
   }
@@ -908,7 +908,7 @@ function InvestigatorCard({
     <section className="rounded-lg border border-violet-200 bg-white" aria-label="What the investigator found">
       <div className="border-b border-violet-100 px-4 py-3">
         <p className="text-[11px] font-semibold tracking-wide text-violet-800 uppercase">
-          The case as a whole - round {report.roundNumber}
+          The case as a whole - {roundPhrase(report.roundNumber)}
         </p>
         {report.summary ? <p className="mt-1 text-sm text-slate-900">{report.summary}</p> : null}
         <p className="mt-1 text-[11px] text-slate-500">

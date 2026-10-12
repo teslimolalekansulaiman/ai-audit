@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { COLUMN_QUESTIONS, ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
-import { humanise, sar } from '../../investigation/display'
+import { PLANNING_ROUND, humanise, roundPhrase, sar } from '../../investigation/display'
 import type {
   DocumentKindOption, EarlierVersion, InvestigationSummary, LedgerTier, PackSheet, PackSlot,
   SheetDetection, SheetKindReading,
@@ -1468,6 +1468,10 @@ function EarlierVersions({
 }
 
 function roundsNamed(rounds: number[]): string {
-  if (rounds.length === 1) return `round ${rounds[0]}`
+  if (rounds.length === 1) return roundPhrase(rounds[0])
+  if (rounds.includes(PLANNING_ROUND)) {
+    const names = rounds.map(roundPhrase)
+    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  }
   return `rounds ${rounds.slice(0, -1).join(', ')} and ${rounds[rounds.length - 1]}`
 }

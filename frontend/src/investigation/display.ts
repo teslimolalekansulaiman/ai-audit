@@ -49,6 +49,33 @@ export function documentLabel(kind: string): string {
   return DOCUMENT_LABELS[kind] ?? humanise(kind)
 }
 
+/**
+ * The planning stage's round number. Planning runs before the case holds
+ * anything a check can test line by line and is not one of the two rounds, so
+ * it sits below the first: Round 1 and Round 2 keep their numbers.
+ *
+ * Every screen names a round through these rather than printing the number. A
+ * round of 0 is a real round here, and a check written `round ? ... : ...`
+ * reads it as "no round at all".
+ */
+export const PLANNING_ROUND = 0
+
+/** "Planning" or "Round n"; empty for no round. */
+export function roundLabel(round: number | null | undefined): string {
+  if (round === null || round === undefined) return ''
+  return round === PLANNING_ROUND ? 'Planning' : `Round ${round}`
+}
+
+/** "planning" or "round n", for the middle of a sentence. */
+export function roundPhrase(round: number | null | undefined): string {
+  return roundLabel(round).toLowerCase()
+}
+
+/** "Since planning" or "Since round n", for an issue carried from the run before. */
+export function sinceRound(round: number): string {
+  return `Since ${roundPhrase(round - 1)}`
+}
+
 export const FLAG_STATUS_STYLES: Record<FlagStatus, string> = {
   OPEN: 'bg-sky-50 text-sky-700 ring-sky-200',
   EVIDENCE_REQUIRED: 'bg-amber-50 text-amber-800 ring-amber-200',

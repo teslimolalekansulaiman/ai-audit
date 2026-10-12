@@ -160,7 +160,9 @@ class TestFiring:
     def test_the_documents_that_unblock_the_most(self):
         """Useful to the auditor deciding what to ask for next."""
         book = rulebook()
-        assert len(book.needs(SALES)) == 42
+        # 41, not 42: the net from the return's own boxes (VAT-MATH-022) needs
+        # only the return, and no longer waits on the sales register.
+        assert len(book.needs(SALES)) == 41
         assert len(book.needs(TRIAL_BALANCE)) == 15
 
     def test_nothing_is_eligible_with_no_documents(self):

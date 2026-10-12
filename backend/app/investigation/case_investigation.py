@@ -36,7 +36,7 @@ from ..ai.context import CaseContext
 from ..ai.regulation import RegulationSource, null_source
 from ..ai.tools import ToolContext
 from ..llm import LLMService, ModelRole
-from . import case_brief
+from . import case_brief, return_evidence
 from . import relationships as relationships_module
 from .enums import AgentRunStatus, Severity, SignalOrigin
 from .models import AgentRun, InvestigationRound
@@ -109,9 +109,19 @@ async def run(
             brief=brief.text,
             case_ref=context.case.case_number,
             round_number=round_.round_number,
+            candidates=brief.candidates,
+            populations=brief.populations,
         )
     except Exception as error:  # noqa: BLE001 - recorded on the run, not swallowed
         inquiry = Inquiry(declined=f"{type(error).__name__}: {error}")
+
+    # The documents the return's lines call for, weighed - or said not to be.
+    await return_evidence.weigh(
+        session,
+        round_,
+        inquiry.weighing if inquiry.reported else None,
+        unweighed=_unweighed(inquiry),
+    )
 
     record.tool_calls = [look.as_dict() for look in inquiry.looks]
     record.report = {**inquiry.as_dict(), "relationships": await _relate(session, case_id, inquiry)}
@@ -216,6 +226,18 @@ def _investigated(lead: Lead, looks: dict) -> dict:
             for ref in dict.fromkeys(cited)
         ],
     }
+
+
+def _unweighed(inquiry: Inquiry) -> str:
+    """Why the documents the return calls for stand as the platform proposed them."""
+    if inquiry.stand_in:
+        return (
+            "Not weighed by the investigation: no model is configured, so these are the documents "
+            "the return's lines call for, as the platform proposed them."
+        )
+    if inquiry.declined:
+        return f"Not weighed by the investigation, which did not report: {inquiry.declined}"
+    return ""
 
 
 def _note(inquiry: Inquiry) -> str:

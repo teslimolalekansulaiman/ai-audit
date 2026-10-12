@@ -330,6 +330,21 @@ export interface RoundSummary {
   /** Seconds per phase, in the order they ran. Empty on a round that ran
    *  before this was measured - which means not measured, not instant. */
   phaseSeconds: Record<string, number>
+  /** "Planning" or "Round n", from the server. */
+  label: string
+  /** The planning stage, round 0: not one of the two rounds. */
+  planning: boolean
+}
+
+/** What the run button would start, decided by the server the way the run itself decides. */
+export interface NextRun {
+  roundNumber: number; planning: boolean; label: string
+  /** Why it is the one it is. */
+  reason: string
+  /** Set where no run may start, saying why. */
+  refused: string
+  /** Of the two rounds, how many are still to run. */
+  roundsLeft: number
 }
 
 export interface Readiness {
@@ -347,6 +362,8 @@ export interface InvestigationSummary {
   pendingDecisions: PendingDecisions
   /** And what they have already settled that no round has taken up. */
   pendingRound: PendingRound
+  /** Planning, the next of the two rounds, or none. */
+  nextRun: NextRun | null
 }
 
 export interface RuleResult {
@@ -762,7 +779,7 @@ export interface ExceptionLogView {
 }
 
 export interface ValidationView {
-  roundNumber: number; sections: ValidationSection[]; totals: Record<string, string | number>
+  roundNumber: number | null; sections: ValidationSection[]; totals: Record<string, string | number>
   /** The same counts restricted to what this page displays, so the headline
       and the sections beneath it can never disagree. */
   shown: Record<string, number>
@@ -1169,7 +1186,7 @@ export interface ReconciliationReadiness {
 }
 
 export interface ReconciliationView {
-  roundNumber: number
+  roundNumber: number | null
   /** Grouped for reading: the net position, then each side. */
   sides: ReconciliationSide[]
   reconciliations: Reconciliation[]
@@ -1383,7 +1400,7 @@ export interface IssueAsk {
 }
 
 export interface FlagsView {
-  roundNumber: number; flags: FlagRow[]; counts: Record<string, number>
+  roundNumber: number | null; flags: FlagRow[]; counts: Record<string, number>
   reassessments: Reassessment[]
 }
 
@@ -1407,6 +1424,13 @@ export interface RecommendationEdit {
 export interface RecommendationScope {
   transactionRefs?: string[]; counterparties?: string[]
   populationCount?: number; samplingMethod?: string; samplingCriteria?: string[]
+  /** The return's lines this document lets be tested, where the return asked for it. */
+  populations?: Omit<ReturnPopulation, 'needs'>[]
+  period?: { from: string | null; to: string | null }
+  /** Set where the investigation judged the document not required on this case. */
+  setAside?: { why: string; by: string }
+  /** Set where the investigation moved the priority, with what it was. */
+  priorityChange?: { from: string; to: string; why: string }
 }
 
 export interface Recommendation {
@@ -1470,8 +1494,56 @@ export interface TaxpayerRequest {
 }
 
 export interface EvidenceView {
-  roundNumber: number; recommendations: Recommendation[]; requests: TaxpayerRequest[]
+  roundNumber: number | null; recommendations: Recommendation[]; requests: TaxpayerRequest[]
   unsolicited: UnsolicitedDocument[]
+  /** "Planning" or "Round n"; empty where no round has run. */
+  roundLabel: string
+  planning: boolean
+  /** What the return declares, line by line, and the evidence each line needs, as the round saw it. */
+  assessment: ReturnAssessment | Record<string, never>
+}
+
+/** Where the case stands on one document a population of the return needs. */
+export type NeedState = 'HELD' | 'OUTSTANDING' | 'TO_REQUEST' | 'BELOW_THRESHOLD' | 'SET_ASIDE'
+
+export interface PopulationNeed {
+  document: string; label: string
+  /** The audit procedure the document lets run. */
+  procedure: string
+  state: NeedState
+  /** Why it stands where it does: held, asked for in which request, below threshold. */
+  note: string
+  /** Whether the investigator weighed this dependency, and what it said. */
+  weighed: boolean; why: string
+  /** Proposed by the investigation for this line, where no dependency names it. */
+  added?: boolean
+  /** A priority the investigation gave it, with the reason in `why`. */
+  priority?: Priority
+}
+
+/** One line of the return - or one fact about the position - with the tax that turns on it. */
+export interface ReturnPopulation {
+  key: string; box: string; line: string; label: string
+  treatment: string; treatmentLabel: string
+  amount: string | null; vat: string | null; adjustment: string | null
+  atStake: string; atStakeBasis: string
+  /** Null below the planning threshold, where nothing is asked for. */
+  priority: Priority | null
+  priorityReason: string
+  needs: PopulationNeed[]
+}
+
+export interface ReturnAssessment {
+  materiality: string; materialityBasis: string
+  populations: ReturnPopulation[]
+  /** Lines the return states as nil: nothing to evidence. */
+  nil: string[]
+  /** Rows the return states that no box on the form matched. */
+  notRead: string[]
+  /** False where the return was read before its lines were kept apart. */
+  linesKept: boolean
+  /** What the investigator made of the dependencies, or why it did not weigh them. */
+  weighing?: { weighed: boolean; note: string }
 }
 
 export interface RegulatoryEntry {
@@ -1481,7 +1553,7 @@ export interface RegulatoryEntry {
 }
 
 export interface RegulatoryView {
-  roundNumber: number; corpusLoaded: boolean; corpusName: string | null; entries: RegulatoryEntry[]
+  roundNumber: number | null; corpusLoaded: boolean; corpusName: string | null; entries: RegulatoryEntry[]
 }
 
 export interface AssessmentIssue {
@@ -1493,7 +1565,7 @@ export interface AssessmentIssue {
 }
 
 export interface AssessmentView {
-  roundNumber: number; materiality: Record<string, string>; issues: AssessmentIssue[]
+  roundNumber: number | null; materiality: Record<string, string>; issues: AssessmentIssue[]
   findings: Record<string, string>[]; confirmedVatImpact: string | null
 }
 
@@ -1765,7 +1837,7 @@ export interface OutcomeView {
   status: OutcomeState
   statusLabel: string
   version: number
-  roundNumber: number
+  roundNumber: number | null
   materiality: Record<string, string>
   counters: OutcomeCounters
   investigationPerformed: string[]
@@ -2196,7 +2268,7 @@ export interface ProposedRelationship {
 }
 
 export interface InvestigatorReport {
-  roundNumber: number
+  roundNumber: number | null
   status: string
   summary: string
   context: FramingFact[]
@@ -2879,7 +2951,7 @@ export interface FindingGroup {
 }
 
 export interface FindingsPage {
-  roundNumber: number
+  roundNumber: number | null
   /** The denominator every exposure share is read against, or null. */
   netVat: string | null
   groups: FindingGroup[]

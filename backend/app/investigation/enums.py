@@ -198,6 +198,9 @@ class RoundTrigger(StrEnum):
     INITIAL = "INITIAL"
     ENHANCED = "ENHANCED"
     RERUN = "RERUN"
+    #: The planning stage: run before the case holds anything a check can test
+    #: line by line, and not one of the two rounds. See ``stages``.
+    PLANNING = "PLANNING"
 
 
 class FlagStatus(StrEnum):
@@ -373,6 +376,9 @@ class RecommendationStatus(StrEnum):
 class RecommendationOrigin(StrEnum):
     SYSTEM = "SYSTEM"
     AUDITOR = "AUDITOR"
+    #: Proposed by the investigator after weighing the return, the taxpayer's
+    #: activity and why the case was opened - evidence no dependency names.
+    INVESTIGATION = "INVESTIGATION"
 
 
 class RequestStatus(StrEnum):

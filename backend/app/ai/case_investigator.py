@@ -42,6 +42,14 @@ question it raised.
 **It is bounded.** Replies, looks per reply and looks in all are capped, and
 once the looks are spent the model is told so and has to report.
 
+**It weighs the evidence; it does not invent the dependencies.** Which document
+each line of the return is normally tested against is worked out in Python from
+the line. The investigator is shown those candidates and decides, for this case,
+whether each is actually required - with a reason, from the return, what the
+taxpayer is registered to do, why the case was opened and what it already holds
+- and may add evidence a line needs that no dependency names. What it sets aside
+stays on the plan with its reason for the auditor to overrule.
+
 **It is not told what to find.** No list of patterns, no sector, no taxpayer.
 The brief says what the case holds and what the checks could not test; what is
 worth asking about it is the investigator's judgement, and the alternatives it
@@ -53,7 +61,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -88,6 +96,15 @@ MAX_REQUESTS = 8
 #: them is a page nobody confirms.
 MAX_RELATIONSHIPS = 4
 MAX_FACTS = 5
+#: Decisions one report may take on the documents the return's lines call for,
+#: and documents it may add. Every candidate fits under the first; the second
+#: is for what no dependency names, and a long list of those is a checklist.
+MAX_DECISIONS = 40
+MAX_ADDITIONS = 6
+
+#: The priorities a decision or an addition may carry. A priority and a reason,
+#: never a confidence.
+PRIORITIES: tuple[str, ...] = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 #: Characters kept of one field of the report. A guard against a runaway
 #: answer rather than an editor, so it cuts where a sentence ends - see
@@ -287,6 +304,63 @@ class Framing:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceDecision:
+    """The investigator's judgement on one document a line of the return calls for.
+
+    Whether it is actually required on this case, and why; and a different
+    priority where it gives one, with the same reason. The candidate is named
+    as the brief names it - ``<line>|<DOCUMENT>`` - so a decision cannot land
+    on a document nothing proposed.
+    """
+
+    candidate: str
+    required: bool
+    why: str
+    #: Empty where the engine's priority stands.
+    priority: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "candidate": self.candidate,
+            "required": self.required,
+            "why": self.why,
+            "priority": self.priority,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceAddition:
+    """Evidence a line of the return needs on this case that no dependency names."""
+
+    population: str
+    document: DocumentKind
+    why: str
+    priority: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "population": self.population,
+            "document": self.document.value,
+            "why": self.why,
+            "priority": self.priority,
+        }
+
+
+@dataclass(slots=True)
+class Weighing:
+    """What the investigator made of the evidence the return's lines call for."""
+
+    decisions: list[EvidenceDecision] = field(default_factory=list)
+    additions: list[EvidenceAddition] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "decisions": [decision.as_dict() for decision in self.decisions],
+            "additional": [addition.as_dict() for addition in self.additions],
+        }
+
+
 @dataclass(slots=True)
 class Inquiry:
     """What one investigation produced, including the nothing."""
@@ -296,6 +370,7 @@ class Inquiry:
     summary: str = ""
     context: list[Framing] = field(default_factory=list)
     relationships: list[Relationship] = field(default_factory=list)
+    weighing: Weighing = field(default_factory=Weighing)
     looks: list[Look] = field(default_factory=list)
     #: Why no report came back, where none did.
     declined: str = ""
@@ -319,6 +394,7 @@ class Inquiry:
             "relationships": [relationship.as_dict() for relationship in self.relationships],
             "hypotheses": [lead.as_dict() for lead in self.leads],
             "requests": [ask.as_dict() for ask in self.asks],
+            "evidence": self.weighing.as_dict(),
             "looks": len(self.looks),
             "replies": self.replies,
             "declined": self.declined,
@@ -337,17 +413,23 @@ async def investigate(
     brief: str,
     case_ref: str,
     round_number: int,
+    candidates: Collection[str] = (),
+    populations: Collection[str] = (),
 ) -> Inquiry:
     """Explores the case and reports. Never raises for a model's failings.
 
     A model that cannot be reached, cannot follow the protocol or reports
     nothing the guard admits returns an inquiry saying which - the caller
     decides what to do instead, and the record says what happened.
+
+    ``candidates`` are the documents the return's lines call for, as the brief
+    names them, and ``populations`` the lines themselves: the only things a
+    decision or an addition in the report may name.
     """
     inquiry = Inquiry()
     messages = prompts.CASE_INVESTIGATION.render(
         case_id=case_ref,
-        round_number=round_number,
+        stage=_stage(round_number),
         brief=brief,
         tools=catalogue(),
         per_reply=PER_REPLY,
@@ -356,6 +438,7 @@ async def investigate(
         max_requests=MAX_REQUESTS,
         max_relationships=MAX_RELATIONSHIPS,
         max_facts=MAX_FACTS,
+        max_additions=MAX_ADDITIONS,
         kinds=", ".join(kind.value for kind in DocumentKind),
     )
     corrected = False
@@ -397,7 +480,14 @@ async def investigate(
 
         report = payload.get("report")
         if isinstance(report, Mapping):
-            accepted, problems = _accept(report, inquiry.looks, context=context, brief=brief)
+            accepted, problems = _accept(
+                report,
+                inquiry.looks,
+                context=context,
+                brief=brief,
+                candidates=frozenset(candidates),
+                populations=frozenset(populations),
+            )
             if problems.breaches and not corrected and not last:
                 # Told once, by name, which figures were not anybody's - and
                 # given the looks to compute them if the report needs them. A
@@ -437,6 +527,16 @@ async def investigate(
 
     inquiry.declined = f"The investigator did not report within {MAX_REPLIES} replies."
     return inquiry
+
+
+def _stage(round_number: int) -> str:
+    """Which run this is, as the investigator is told it."""
+    if round_number == 0:
+        return (
+            "planning - before the two rounds: the case holds no document a check can test line "
+            "by line, so this run assesses the return and decides what to ask for"
+        )
+    return f"round {round_number}"
 
 
 def catalogue() -> str:
@@ -548,6 +648,7 @@ class _Accepted:
     summary: str = ""
     context: list[Framing] = field(default_factory=list)
     relationships: list[Relationship] = field(default_factory=list)
+    weighing: Weighing = field(default_factory=Weighing)
     #: Withheld for a figure nobody computed.
     withheld: list[str] = field(default_factory=list)
     #: Withheld for something other than a figure, each with its reason.
@@ -555,7 +656,13 @@ class _Accepted:
 
 
 def _accept(
-    report: Mapping[str, Any], looks: Sequence[Look], *, context: CaseContext, brief: str
+    report: Mapping[str, Any],
+    looks: Sequence[Look],
+    *,
+    context: CaseContext,
+    brief: str,
+    candidates: frozenset[str] = frozenset(),
+    populations: frozenset[str] = frozenset(),
 ) -> tuple[_Accepted, GuardReport]:
     """What of a report survives, and every objection to what does not.
 
@@ -644,6 +751,37 @@ def _accept(
             continue
         measured.add(relationship.probe.identity())
         accepted.relationships.append(relationship)
+
+    evidence = report.get("evidence")
+    if isinstance(evidence, Mapping):
+        decided: set[str] = set()
+        for entry in _entries(evidence.get("decisions"))[:MAX_DECISIONS]:
+            decision, refused = _decision(entry, candidates)
+            if decision is None:
+                if refused:
+                    accepted.refused.append(refused)
+                continue
+            if decision.candidate in decided:
+                continue
+            if not holds(decision.why):
+                accepted.withheld.append(f"the decision on {decision.candidate}")
+                continue
+            decided.add(decision.candidate)
+            accepted.weighing.decisions.append(decision)
+        added: set[tuple[str, DocumentKind]] = set()
+        for entry in _entries(evidence.get("additional"))[:MAX_ADDITIONS]:
+            addition, refused = _addition(entry, populations, candidates)
+            if addition is None:
+                if refused:
+                    accepted.refused.append(refused)
+                continue
+            if (addition.population, addition.document) in added:
+                continue
+            if not holds(addition.why):
+                accepted.withheld.append(f"the evidence added for line {addition.population}")
+                continue
+            added.add((addition.population, addition.document))
+            accepted.weighing.additions.append(addition)
     return accepted, objections
 
 
@@ -653,6 +791,7 @@ def _fill(inquiry: Inquiry, accepted: _Accepted) -> None:
     inquiry.summary = accepted.summary
     inquiry.context = accepted.context
     inquiry.relationships = accepted.relationships
+    inquiry.weighing = accepted.weighing
     inquiry.withheld = len(accepted.withheld) + len(accepted.refused)
     said = []
     if accepted.withheld:
@@ -663,6 +802,78 @@ def _fill(inquiry: Inquiry, accepted: _Accepted) -> None:
     if accepted.refused:
         said.append("Withheld: " + "; ".join(accepted.refused) + ".")
     inquiry.withheld_because = " ".join(said)
+
+
+def _decision(entry: Mapping[str, Any], candidates: frozenset[str]) -> tuple[EvidenceDecision | None, str]:
+    """One decision on a candidate document - or why it does not stand.
+
+    Only on a candidate the brief listed: a decision about a document nothing
+    proposed would set aside, or re-prioritise, a request that does not exist.
+    A document judged not required must say why, and so must a changed
+    priority - both are things the auditor will be asked to accept.
+    """
+    candidate = str(entry.get("candidate") or "").strip()
+    if not candidate:
+        return None, ""
+    if candidate not in candidates:
+        return None, (
+            f"a decision named '{candidate[:60]}', which is not a document the return's lines call for"
+        )
+    required = _yes_or_no(entry.get("required"))
+    if required is None:
+        return None, f"the decision on {candidate} did not say whether the document is required"
+    why = _text(entry.get("why"))
+    priority = str(entry.get("priority") or "").strip().upper()
+    priority = priority if priority in PRIORITIES else ""
+    if not why and (not required or priority):
+        return None, f"the decision on {candidate} gave no reason"
+    return EvidenceDecision(candidate=candidate, required=required, why=why, priority=priority), ""
+
+
+def _addition(
+    entry: Mapping[str, Any], populations: frozenset[str], candidates: frozenset[str]
+) -> tuple[EvidenceAddition | None, str]:
+    """One document added for a line of the return - or why it is not.
+
+    For a line the brief listed, naming a document kind that exists, with the
+    reason it is needed on this case. A document already a candidate for that
+    line is a decision, not an addition.
+    """
+    population = str(entry.get("population") or "").strip()
+    if not population:
+        return None, ""
+    if population not in populations:
+        return None, f"evidence was added for '{population[:40]}', which is not a line of the return"
+    documents = _kinds([entry.get("document")])
+    if not documents:
+        return None, f"evidence added for line {population} named no document kind"
+    document = documents[0]
+    if f"{population}|{document.value}" in candidates:
+        return None, ""
+    why = _text(entry.get("why"))
+    if not why:
+        return None, f"evidence added for line {population} gave no reason"
+    priority = str(entry.get("priority") or "").strip().upper()
+    return (
+        EvidenceAddition(
+            population=population,
+            document=document,
+            why=why,
+            priority=priority if priority in PRIORITIES else "MEDIUM",
+        ),
+        "",
+    )
+
+
+def _yes_or_no(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().casefold()
+    if text in ("true", "yes", "required"):
+        return True
+    if text in ("false", "no", "not required"):
+        return False
+    return None
 
 
 def _framing(entry: object, looks: Sequence[Look], raised: set[str]) -> tuple[Framing | None, str]:

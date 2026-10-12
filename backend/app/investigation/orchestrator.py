@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
@@ -36,6 +36,7 @@ from ..rules.registry import (
     ExecutedRule,
     LedgerAccountView,
     LedgerView,
+    return_lines,
 )
 from . import authored_rules, bank_accounts, line_parts, receipts, taxpayer_names
 from .account_roles import roles_taken
@@ -75,6 +76,7 @@ from .models import (
     RecommendationIssue,
     RecommendationSample,
     RegisterRow,
+    RequestItem,
     RoundInput,
     RuleException,
     RuleResult,
@@ -83,11 +85,7 @@ from .models import (
 from .questions import CONTEXT_QUESTION_KEYS, DEDUCTIBILITY_QUESTION_KEY, LIMB_QUESTION_KEY
 from .reconciliation import build_bridges, persist_bridges
 from .sampling import select_sample
-
-#: The rounds this platform implements. Round 1 assesses what is held and plans
-#: the evidence to request; Round 2 assesses the response and re-tests the same
-#: issues with it. Neither is a repeat of the other, and there is no third.
-MAX_ROUNDS = 2
+from .stages import PLANNING_ROUND, next_run, round_label
 
 
 class RoundLimitReached(Exception):
@@ -190,10 +188,12 @@ async def _build_views(
             boxes = (
                 await session.execute(select(VatReturnBox).where(VatReturnBox.dataset_id == dataset.id))
             ).scalars()
-            amounts, vats = {}, {}
+            amounts, vats, adjustments, kept = {}, {}, {}, {}
             for box in boxes:
                 amounts[box.box_key] = box.amount
                 vats[box.box_key] = box.vat
+                adjustments[box.box_key] = box.adjustment
+                kept[box.box_key] = return_lines(box.lines)
             views[dataset.kind] = ReturnView(
                 dataset.id,
                 amounts,
@@ -204,6 +204,8 @@ async def _build_views(
                 # carried so a check can tell a box the taxpayer left blank
                 # from one this platform could not find.
                 unread=tuple(dataset.unmapped_columns or ()),
+                box_lines={key: lines for key, lines in kept.items() if lines},
+                adjustments=adjustments,
             )
 
         elif dataset.kind in _REGISTER_KINDS:
@@ -727,20 +729,26 @@ async def run_round(
     issues with whatever did arrive. A third has no defined meaning here, and
     creating one silently would turn "we still do not know" - which is a real
     audit outcome - into an invitation to keep running until something changes.
+
+    Before either, where the case holds nothing a check can test line by line,
+    the run is planning (round 0): the same steps over what there is, ending in
+    the evidence the return calls for, and not one of the two. A planning run
+    replaces the one before it. :mod:`.stages` decides which a run is.
     """
     tolerance = tolerance or TolerancePolicy()
     materiality = materiality or MaterialityPolicy()
 
-    previous_count = await session.scalar(
-        select(func.count(InvestigationRound.id)).where(InvestigationRound.case_id == case_id)
-    )
-    round_number = (previous_count or 0) + 1
-    if round_number > MAX_ROUNDS:
-        raise RoundLimitReached(
-            f"This case has already run its {MAX_ROUNDS} rounds. Where evidence is still "
-            f"insufficient after the second, that is the outcome to record - further evidence "
-            f"required - rather than another round."
-        )
+    stage = await next_run(session, case_id)
+    if stage.refused:
+        raise RoundLimitReached(stage.refused)
+    round_number = stage.round_number
+    if stage.planning:
+        trigger = RoundTrigger.PLANNING
+        await _replace_planning(session, case_id)
+    elif trigger is RoundTrigger.PLANNING:
+        # Asked for planning on a case that can already be tested: the stage is
+        # decided by what the case holds, not by the button that was pressed.
+        trigger = RoundTrigger.INITIAL if stage.ran == 0 else RoundTrigger.ENHANCED
 
     round_ = InvestigationRound(
         case_id=case_id,
@@ -768,13 +776,19 @@ async def run_round(
             case_id=case_id,
             round_number=round_number,
             event_type=EventType.ROUND_STARTED,
-            title=f"Round {round_number} started",
+            title=f"{round_label(round_number)} started",
             detail={"trigger": trigger.value},
         )
     )
 
     # 1 - pin the inputs
     datasets = await _current_datasets(session, case_id)
+    # A return read before its rows were kept apart is read again from its
+    # file, so the lines of a box - and the evidence each needs - are seen.
+    from .ingestion import reread_return_lines
+
+    for dataset in datasets:
+        await reread_return_lines(session, dataset)
     for dataset in datasets:
         session.add(
             RoundInput(
@@ -1009,6 +1023,10 @@ async def run_round(
 
     # 5 - evidence recommendations for what is still open
     recommendations = await _recommend_evidence(session, round_, states, exception_ids, result_ids)
+    # 5b - and for what the return declares that nothing on the case can test
+    recommendations += await _recommend_for_return(session, round_, ctx)
+    if stage.planning:
+        await _carry_plan_decisions(session, round_)
 
     # 6 - close the round
     counts = _summarise(executed, states)
@@ -1022,12 +1040,152 @@ async def run_round(
             case_id=case_id,
             round_number=round_number,
             event_type=EventType.ROUND_COMPLETED,
-            title=f"Investigation Round {round_number}",
+            title=f"Investigation {round_label(round_number)}",
             detail=counts,
         )
     )
     await session.flush()
     return round_
+
+
+async def _replace_planning(session: AsyncSession, case_id: uuid.UUID) -> None:
+    """Removes the planning run a new one replaces.
+
+    Its results, flag states, bridges and proposals go with it - every table
+    hanging off a round is deleted with the round - while what outlives a round
+    stays: the issues themselves and the auditor's decisions on them, the
+    questions opened, and any request already made from the old plan, which is
+    still outstanding and which the new plan therefore does not ask for again.
+
+    An auditor's decision on a proposal that never became a request is carried
+    onto the same document in the new plan by :func:`_carry_plan_decisions`,
+    and so is an ask the auditor added to the plan themselves, so planning
+    again after the trial balance arrives does not undo the review. One already
+    made into a request is not: the request is what carries it now.
+    """
+    old = await session.scalar(
+        select(InvestigationRound).where(
+            InvestigationRound.case_id == case_id, InvestigationRound.round_number == PLANNING_ROUND
+        )
+    )
+    if old is None:
+        return
+    proposed = select(EvidenceRecommendation).where(EvidenceRecommendation.round_id == old.id)
+    records = (await session.execute(proposed)).scalars().all()
+    requested = set(
+        (
+            await session.execute(
+                select(RequestItem.recommendation_id).where(
+                    RequestItem.recommendation_id.in_([record.id for record in records])
+                )
+            )
+        ).scalars()
+    )
+    flags = {
+        state.id: state.flag_id
+        for state in (await session.execute(select(FlagState).where(FlagState.round_id == old.id))).scalars()
+    }
+    session.info.setdefault("carried_plan", {})[case_id] = {
+        "decisions": {
+            record.document_kind: {
+                "status": record.status,
+                "priority": record.priority,
+                "scope_note": record.scope_note,
+                "auditor_comment": record.auditor_comment,
+                "edits": list(record.edits or []),
+                "proves": record.proves,
+            }
+            for record in records
+            if record.origin is not RecommendationOrigin.AUDITOR
+            and record.status is not RecommendationStatus.PROPOSED
+            and record.id not in requested
+        },
+        "added": [
+            {
+                "flag_id": flags.get(record.flag_state_id),
+                "fields": {
+                    column: getattr(record, column)
+                    for column in (
+                        "document_kind",
+                        "proves",
+                        "rationale",
+                        "expected_resolution",
+                        "evidence_held",
+                        "scope",
+                        "scope_note",
+                        "edits",
+                        "population_count",
+                        "population_value",
+                        "sample_count",
+                        "sample_value",
+                        "sampling_method",
+                        "sampling_criteria",
+                        "priority",
+                        "status",
+                        "origin",
+                        "auditor_comment",
+                    )
+                },
+                "samples": [
+                    {
+                        "register_row_id": sample.register_row_id,
+                        "reference": sample.reference,
+                        "amount": sample.amount,
+                        "vat_amount": sample.vat_amount,
+                        "selection_reason": sample.selection_reason,
+                        "rank": sample.rank,
+                    }
+                    for sample in record.samples
+                ],
+            }
+            for record in records
+            if record.origin is RecommendationOrigin.AUDITOR and record.id not in requested
+        ],
+    }
+    await session.delete(old)
+    await session.flush()
+
+
+async def _carry_plan_decisions(session: AsyncSession, round_: InvestigationRound) -> None:
+    """The auditor's work on the last plan, onto this one.
+
+    A decision - approved, edited or rejected - goes onto the proposal for the
+    same document, where the new plan still makes one. A proposal the new plan
+    no longer makes is not revived: the documents changed, and the plan that
+    would have asked for it no longer does. An ask the auditor added is theirs
+    rather than the plan's, so it is added again as it was, against the same
+    issue where the new run raised it.
+    """
+    carried = session.info.get("carried_plan", {}).pop(round_.case_id, None)
+    if not carried:
+        return
+    decisions = carried["decisions"]
+    proposals = select(EvidenceRecommendation).where(EvidenceRecommendation.round_id == round_.id)
+    for record in (await session.execute(proposals)).scalars():
+        decision = decisions.get(record.document_kind)
+        if decision is None or record.status is not RecommendationStatus.PROPOSED:
+            continue
+        record.status = decision["status"]
+        record.priority = decision["priority"]
+        record.scope_note = decision["scope_note"]
+        record.auditor_comment = decision["auditor_comment"]
+        record.edits = decision["edits"]
+        if decision["status"] is RecommendationStatus.EDITED:
+            record.proves = decision["proves"]
+
+    raised = select(FlagState).where(FlagState.round_id == round_.id)
+    states = {state.flag_id: state.id for state in (await session.execute(raised)).scalars()}
+    for added in carried["added"]:
+        record = EvidenceRecommendation(
+            round_id=round_.id,
+            flag_state_id=states.get(added["flag_id"]) if added["flag_id"] else None,
+            **added["fields"],
+        )
+        session.add(record)
+        await session.flush()
+        for sample in added["samples"]:
+            session.add(RecommendationSample(recommendation_id=record.id, **sample))
+    await session.flush()
 
 
 async def _run_probes(session: AsyncSession, case_id: uuid.UUID, round_: InvestigationRound, ctx) -> None:
@@ -1289,6 +1447,86 @@ async def _recommend_evidence(session, round_, states, exception_ids, result_ids
                 detail={"note": note},
             )
         )
+    return created
+
+
+async def _recommend_for_return(session: AsyncSession, round_: InvestigationRound, ctx: RuleContext) -> int:
+    """The evidence the return's own populations need, where the case cannot test them yet.
+
+    Every round, whatever else the case holds: a case with every register and
+    no export declarations still declares exports nothing can test. A document
+    the issues already asked for in this round is one request, so the
+    population is added to it rather than asked for twice; a document the case
+    holds or is waiting on is not asked for at all. The assessment is kept on
+    the round, so the screen shows what this round saw.
+    """
+    from . import return_evidence
+
+    vat_return = ctx.vat_return()
+    if vat_return is None:
+        round_.evidence_assessment = {}
+        return 0
+    assessment = return_evidence.assess(
+        vat_return, when=ctx.period_to or ctx.period_from, policy=ctx.materiality
+    )
+    available = await return_evidence.availability(session, round_.case_id)
+    round_.evidence_assessment = return_evidence.as_json(assessment, available)
+
+    existing = {
+        record.document_kind: record
+        for record in (
+            await session.execute(
+                select(EvidenceRecommendation).where(EvidenceRecommendation.round_id == round_.id)
+            )
+        ).scalars()
+    }
+    period = {
+        "from": ctx.period_from.isoformat() if ctx.period_from else None,
+        "to": ctx.period_to.isoformat() if ctx.period_to else None,
+    }
+    created = 0
+    for entry in return_evidence.plan(assessment, available):
+        populations = entry.scope_populations()
+        tested = ", ".join(population.name for population in entry.populations)
+        record = existing.get(entry.document)
+        if record is not None:
+            # The issues already asked for this document. One request serves both.
+            record.scope = {**(record.scope or {}), "populations": populations}
+            record.priority = return_evidence.higher(record.priority, entry.priority)
+            record.expected_resolution = (
+                f"{record.expected_resolution} Also lets {tested} be tested against the return."
+            ).strip()
+            continue
+        session.add(
+            EvidenceRecommendation(
+                round_id=round_.id,
+                flag_state_id=None,
+                document_kind=entry.document,
+                proves=entry.proves,
+                expected_resolution=f"Lets {tested} be tested against the return.",
+                rationale=entry.rationale,
+                scope={"populations": populations, "period": period},
+                population_count=0,
+                population_value=None,
+                sample_count=0,
+                sampling_method="FULL_POPULATION",
+                sampling_criteria=["PERIOD"],
+                priority=entry.priority,
+                status=RecommendationStatus.PROPOSED,
+                origin=RecommendationOrigin.SYSTEM,
+            )
+        )
+        created += 1
+        session.add(
+            InvestigationEvent(
+                case_id=round_.case_id,
+                round_number=round_.round_number,
+                event_type=EventType.EVIDENCE_RECOMMENDED,
+                title=f"Recommended: {entry.label()}",
+                detail={"populations": [population.key for population in entry.populations]},
+            )
+        )
+    await session.flush()
     return created
 
 

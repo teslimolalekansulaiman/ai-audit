@@ -235,7 +235,7 @@ class TestTwoRoundsAndNoThird:
     """
 
     def test_the_limit_is_two(self):
-        from app.investigation.orchestrator import MAX_ROUNDS
+        from app.investigation.stages import MAX_ROUNDS
 
         assert MAX_ROUNDS == 2
 
@@ -243,6 +243,6 @@ class TestTwoRoundsAndNoThird:
         """A refusal that only says no leaves the auditor with nowhere to go."""
         import inspect
 
-        from app.investigation.orchestrator import run_round
+        from app.investigation.stages import next_run
 
-        assert "further evidence" in inspect.getsource(run_round)
+        assert "further evidence" in inspect.getsource(next_run)

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { count, groupDigits, humanise } from '../../investigation/display'
+import { count, groupDigits, humanise, roundPhrase } from '../../investigation/display'
 import type {
   Completeness, ProbeResult, ValidationView,
 } from '../../investigation/types'
@@ -95,7 +95,7 @@ export function ValidationTab({
           phase={1}
           part="lead"
           sections={view.sections}
-          round={view.roundNumber || null}
+          round={view.roundNumber}
           emptyTitle="No documents to validate"
           emptyMessage="Attach a VAT return, a register, a bank statement or a trial balance from Data & Documents. Each one starts the checks that apply to it."
         />
@@ -149,7 +149,7 @@ export function ValidationTab({
  */
 export function CompletenessPanel({
   completeness, roundNumber,
-}: { completeness: Completeness; roundNumber: number }) {
+}: { completeness: Completeness; roundNumber: number | null }) {
   const [showGaps, setShowGaps] = useState(false)
   const {
     datasets, gaps, checksRan, checksTotal,
@@ -162,7 +162,9 @@ export function CompletenessPanel({
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <div className="border-b border-slate-100 px-5 py-4">
-        <h2 className="text-sm font-semibold text-slate-900">What round {roundNumber} examined</h2>
+        <h2 className="text-sm font-semibold text-slate-900">
+          What {roundPhrase(roundNumber) || 'the case'} examined
+        </h2>
         <p className="mt-0.5 text-xs text-slate-500">
           Pinned to the round. Replacing a file does not change it - that takes a new round.
         </p>

@@ -126,6 +126,10 @@ class ObservationKind(StrEnum):
     #: A sales or purchase box that came through negative. A filed return has
     #: no negative supply, so this is the spreadsheet, not the return.
     RETURN_BOX_NEGATIVE = "RETURN_BOX_NEGATIVE"
+    #: The copy's own boxes do not agree with each other - a total that is not
+    #: its boxes, tax that does not follow from its rate. A filed return is
+    #: computed by the authority's system, so this too is the copy.
+    RETURN_DOES_NOT_ADD_UP = "RETURN_DOES_NOT_ADD_UP"
 
 
 class Reach(StrEnum):
@@ -447,6 +451,26 @@ def vat_return_upload(ctx: RuleContext) -> list[DocumentObservation]:
                 ),
                 detail={"boxes": str(len(negative))},
                 qualifies=RETURN_READING_RULES,
+            )
+        )
+
+    from .vat_return import copy_inconsistencies
+
+    disagreeing = copy_inconsistencies(ctx)
+    if disagreeing:
+        found.append(
+            DocumentObservation(
+                kind=ObservationKind.RETURN_DOES_NOT_ADD_UP,
+                document=DocumentKind.VAT_RETURN,
+                statement="The uploaded return does not agree with itself. " + " ".join(disagreeing),
+                consequence=(
+                    "A filed return is computed by the authority's own system, so the copy that was "
+                    "uploaded is not the return as filed. Any comparison reading its boxes reads figures "
+                    "that do not agree with each other: read a difference against the return as filed "
+                    "before reading it against the registers."
+                ),
+                detail={"disagreements": str(len(disagreeing))},
+                qualifies=(*RETURN_READING_RULES, "VAT-MATH-022"),
             )
         )
 

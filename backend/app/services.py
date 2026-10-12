@@ -301,6 +301,10 @@ async def update_status(
 #: case status stays the coarse six-stage workflow; the investigation drives it
 #: rather than duplicating it.
 INVESTIGATION_MILESTONES: dict[str, tuple[CaseStatus, str]] = {
+    "PLANNING_COMPLETED": (
+        CaseStatus.INITIAL_ASSESSMENT,
+        "Planning performed: the return assessed and the evidence it calls for proposed.",
+    ),
     "REQUEST_SENT": (
         CaseStatus.AUDITOR_REQUESTED_DOCUMENTS,
         "Information request sent to the taxpayer.",

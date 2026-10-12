@@ -34,7 +34,9 @@ export function EvidencePlan({
   const proposed = view.recommendations.filter((r) => r.status === 'PROPOSED')
   const approved = view.recommendations.filter((r) => r.status === 'APPROVED' || r.status === 'EDITED')
   const withheld = view.recommendations.filter((r) => r.status === 'REJECTED' && Boolean(r.evidenceHeld))
+  const setAside = view.recommendations.filter((r) => r.status === 'REJECTED' && Boolean(r.scope.setAside))
   const merged = view.recommendations.reduce((total, r) => total + Math.max(r.issues.length - 1, 0), 0)
+  const fromReturn = view.recommendations.some((r) => (r.scope.populations ?? []).length > 0)
 
   if (view.recommendations.length === 0) return null
 
@@ -46,16 +48,21 @@ export function EvidencePlan({
         <div>
           <h2 className="text-sm font-semibold text-slate-900">Recommended evidence plan</h2>
           <p className="mt-0.5 text-xs text-slate-600">
-            The smallest set of requests that would settle the issues above. {approved.length} approved
-            of {proposed.length + approved.length}.
+            {fromReturn
+              ? 'The smallest set of requests that would settle the issues above and let each line of the return be tested.'
+              : 'The smallest set of requests that would settle the issues above.'}{' '}
+            {approved.length} approved of {proposed.length + approved.length}.
           </p>
-          {merged > 0 || withheld.length > 0 ? (
+          {merged > 0 || withheld.length > 0 || setAside.length > 0 ? (
             <p className="mt-1 text-xs text-slate-500">
               {merged > 0
                 ? `${merged} overlapping ask(s) were consolidated. `
                 : ''}
               {withheld.length > 0
-                ? `${withheld.length} were not requested because the case already holds them.`
+                ? `${withheld.length} were not requested because the case already holds them. `
+                : ''}
+              {setAside.length > 0
+                ? `${setAside.length} the investigation judged not required on this case, with its reason - ask for any of them anyway if you disagree.`
                 : ''}
             </p>
           ) : null}
@@ -164,11 +171,20 @@ function RecommendationCard({
   // Not asked for because the case already holds it - a decision by the plan,
   // not a judgement by the auditor, and the two must not read the same.
   const withheld = recommendation.status === 'REJECTED' && Boolean(recommendation.evidenceHeld)
+  // Judged not required by the investigation, with its reason. The auditor's
+  // to overrule, so it stays on the plan rather than disappearing from it.
+  const setAside = recommendation.status === 'REJECTED' && recommendation.scope.setAside
+    ? recommendation.scope.setAside
+    : null
   const counterparties = recommendation.scope.counterparties ?? []
+  const lines = recommendation.scope.populations ?? []
+  // A request for a whole population - a register, a listing - has no
+  // transactions behind it yet, so a count and a sample would both read zero.
+  const wholePopulation = recommendation.populationCount === 0 && recommendation.samples.length === 0
 
   return (
     <li className={`rounded-xl border bg-white px-5 py-4 ${
-      withheld ? 'border-dashed border-slate-300' :
+      withheld || setAside ? 'border-dashed border-slate-300' :
       recommendation.status === 'REJECTED' ? 'border-slate-200 opacity-60' :
       decided ? 'border-brand-300' : 'border-slate-200'
     }`}>
@@ -179,8 +195,17 @@ function RecommendationCard({
             <Chip label={humanise(recommendation.priority)} tone={PRIORITY_STYLES[recommendation.priority]} />
             {withheld ? (
               <Chip label="Not requested" tone="bg-slate-100 text-slate-600 ring-slate-300" />
+            ) : setAside ? (
+              <Chip label="Set aside by the investigation" tone="bg-slate-100 text-slate-600 ring-slate-300" />
             ) : decided ? (
               <Chip label={humanise(recommendation.status)} tone="bg-brand-50 text-brand-700 ring-brand-200" />
+            ) : null}
+            {recommendation.origin === 'INVESTIGATION' ? (
+              <Chip
+                label="Proposed by the investigation"
+                tone="bg-violet-50 text-violet-700 ring-violet-200"
+                title="Proposed after weighing the return, the taxpayer's activity and why the case was opened - not a document the return's lines name."
+              />
             ) : null}
             {recommendation.issues.length > 1 ? (
               <Chip
@@ -190,7 +215,18 @@ function RecommendationCard({
               />
             ) : null}
           </div>
-          <IssueTrace recommendation={recommendation} />
+          {lines.length > 0 && recommendation.issues.length === 0 && !recommendation.flagTitle ? (
+            <ReturnLinesTrace lines={lines} />
+          ) : (
+            <IssueTrace recommendation={recommendation} />
+          )}
+          {lines.length > 0 && (recommendation.issues.length > 0 || recommendation.flagTitle) ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Also lets the return&apos;s{' '}
+              <span className="text-slate-700">{lines.map((line) => `line ${line.line}`).join(', ')}</span>{' '}
+              be tested.
+            </p>
+          ) : null}
           <p className="mt-1.5 text-sm text-slate-700">
             <span className="text-slate-500">Should prove:</span> {recommendation.proves}
           </p>
@@ -215,20 +251,33 @@ function RecommendationCard({
             </p>
           ) : null}
         </div>
-        <dl className="shrink-0 space-y-1 text-right text-xs">
-          <div>
-            <dt className="text-slate-500">Population</dt>
-            <dd className="text-slate-800">
-              {count(recommendation.populationCount)} · <Figure value={sar(recommendation.populationValue)} className="text-xs" />
-            </dd>
-          </div>
-          <div>
-            <dt className="text-slate-500">Suggested scope</dt>
-            <dd className="text-slate-800">
-              {count(recommendation.sampleCount)} · <Figure value={sar(recommendation.sampleValue)} className="text-xs" />
-            </dd>
-          </div>
-        </dl>
+        {wholePopulation ? (
+          <dl className="shrink-0 space-y-1 text-right text-xs">
+            <div>
+              <dt className="text-slate-500">Scope</dt>
+              <dd className="text-slate-800">
+                {recommendation.scope.period?.from && recommendation.scope.period?.to
+                  ? `${recommendation.scope.period.from} to ${recommendation.scope.period.to}`
+                  : 'The whole audit period'}
+              </dd>
+            </div>
+          </dl>
+        ) : (
+          <dl className="shrink-0 space-y-1 text-right text-xs">
+            <div>
+              <dt className="text-slate-500">Population</dt>
+              <dd className="text-slate-800">
+                {count(recommendation.populationCount)} · <Figure value={sar(recommendation.populationValue)} className="text-xs" />
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Suggested scope</dt>
+              <dd className="text-slate-800">
+                {count(recommendation.sampleCount)} · <Figure value={sar(recommendation.sampleValue)} className="text-xs" />
+              </dd>
+            </div>
+          </dl>
+        )}
       </div>
 
       {withheld ? (
@@ -236,6 +285,19 @@ function RecommendationCard({
           <p className="text-xs font-medium text-slate-700">{recommendation.evidenceHeld}</p>
           <p className="mt-1 text-xs text-slate-500">{recommendation.rationale}</p>
         </div>
+      ) : setAside ? (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5">
+          <p className="text-xs font-medium text-slate-700">Why the investigation set it aside: {setAside.why}</p>
+          <p className="mt-1 text-xs text-slate-500">{recommendation.rationale}</p>
+        </div>
+      ) : lines.length > 0 && recommendation.rationale ? (
+        <p className="mt-2 text-xs text-slate-500">{recommendation.rationale}</p>
+      ) : null}
+      {recommendation.scope.priorityChange ? (
+        <p className="mt-1 text-xs text-slate-500">
+          Priority moved from {recommendation.scope.priorityChange.from.toLowerCase()} by the investigation:{' '}
+          {recommendation.scope.priorityChange.why}
+        </p>
       ) : null}
 
       {recommendation.samples.length > 0 ? (
@@ -275,10 +337,12 @@ function RecommendationCard({
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn-primary py-1 text-xs" disabled={busy}
                 onClick={() => onSetStatus('APPROVED')}>
-          {withheld ? 'Ask for it anyway' : 'Approve'}
+          {withheld || setAside ? 'Ask for it anyway' : 'Approve'}
         </button>
-        <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
-                onClick={onRequestFull}>Request full population</button>
+        {wholePopulation ? null : (
+          <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
+                  onClick={onRequestFull}>Request full population</button>
+        )}
         <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
                 onClick={() => setEditing(!editing)}>{editing ? 'Cancel edit' : 'Edit'}</button>
         <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
@@ -363,6 +427,34 @@ function IssueTrace({ recommendation }: { recommendation: Recommendation }) {
             <span className="font-mono text-[10px] text-slate-400">{issue.flagCode}</span>
             <span className="text-slate-700">{issue.flagTitle}</span>
             <span className="text-slate-400">{count(issue.covers)} transaction(s)</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/**
+ * The return's lines one request lets be tested.
+ *
+ * The trace for a request no issue raised. "Raised by: " and nothing after it
+ * reads as a request from nowhere; this one comes from the return, line by line.
+ */
+function ReturnLinesTrace({ lines }: { lines: NonNullable<Recommendation['scope']['populations']> }) {
+  return (
+    <div className="mt-1.5">
+      <p className="text-xs text-slate-500">From the return - lets these lines be tested:</p>
+      <ul className="mt-1 space-y-0.5">
+        {lines.map((line) => (
+          <li key={line.key} className="flex flex-wrap items-baseline gap-x-2 text-xs">
+            <span className="font-mono text-[10px] text-slate-400">{line.line}</span>
+            <span className="text-slate-700">{line.treatmentLabel}</span>
+            <span className="font-mono text-slate-500 tabular-nums">
+              SAR {sar(line.amount ?? line.vat)}
+            </span>
+            {line.priority ? (
+              <span className="text-slate-400">{line.priority.toLowerCase()} · at stake SAR {sar(line.atStake)}</span>
+            ) : null}
           </li>
         ))}
       </ul>

@@ -40,7 +40,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { count, humanise, sar } from '../../investigation/display'
+import { count, humanise, roundLabel, roundPhrase, sar } from '../../investigation/display'
 import type {
   DocumentKindOption, EvidenceView, ExceptionLogView, FlagRow, FlagsView, Hypothesis,
   InvestigationView, ReadingRule, ReadingsView, Recommendation, ReconciliationSide,
@@ -565,7 +565,7 @@ function Header({ views, boxes }: { views: Views; boxes: number }) {
         <p className="mt-0.5 text-xs text-ink-muted">
           {count(boxes)} item(s) across the four sections · {count(views.flags.flags.length)}{' '}
           issue(s) to decide · {count(waiting)} reading(s) awaiting you
-          {views.validation.roundNumber ? ` · round ${views.validation.roundNumber}` : ''}
+          {views.validation.roundNumber !== null ? ` · ${roundPhrase(views.validation.roundNumber)}` : ''}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -778,7 +778,7 @@ function Panel({
             </p>
             <AskTaxpayer
               caseId={caseId}
-              subject={`Round ${views.validation.roundNumber} - checks that could not run for want of data`}
+              subject={`${roundLabel(views.validation.roundNumber) || 'The case'} - checks that could not run for want of data`}
               onAsked={onRecorded}
             />
           </div>
@@ -790,7 +790,7 @@ function Panel({
         <div className="rounded-xl border border-sand-rule bg-white p-6">
           <ValidationBox
             caseId={caseId}
-            round={views.validation.roundNumber || null}
+            round={views.validation.roundNumber}
             row={box.row}
             exceptions={views.exceptions}
             onRecorded={onRecorded}

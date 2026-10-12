@@ -25,6 +25,7 @@ from ..domain.documents import DocumentKind
 from ..models import CaseDocument
 from .ingestion import discard_document_sheets
 from .models import Dataset, EvidenceSubmission, InvestigationRound, PackSheet, RequestItem, RoundInput
+from .stages import PLANNING_ROUND, round_label
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,5 +164,8 @@ def kept_message(filename: str, rounds: tuple[int, ...], *, replacement: str | N
 
 def _rounds(rounds: tuple[int, ...]) -> str:
     if len(rounds) == 1:
-        return f"Round {rounds[0]}"
+        return round_label(rounds[0])
+    if PLANNING_ROUND in rounds:
+        names = [round_label(number) for number in rounds]
+        return f"{', '.join(names[:-1])} and {names[-1]}"
     return f"Rounds {', '.join(str(n) for n in rounds[:-1])} and {rounds[-1]}"

@@ -149,9 +149,18 @@ class TestWhatARequestSays:
         assert any(r["expected_resolution"] for r in proposed)
 
     async def test_it_names_every_issue_it_would_resolve(self, client, investigated):
-        """Which is what consolidation would otherwise lose."""
+        """Which is what consolidation would otherwise lose.
+
+        Or, for a request the return asked for rather than an issue, the lines
+        of the return it lets be tested. Either way it says what it is for: a
+        request resolving nothing open and testing nothing declared is one
+        nobody should send.
+        """
         proposed = await recommendations(client, investigated)
-        assert all(r["issues"] for r in proposed), "a request resolving nothing open"
+        assert all(r["issues"] or r["scope"].get("populations") for r in proposed), (
+            "a request resolving nothing open"
+        )
+        assert any(r["issues"] for r in proposed), "the demo pack's issues asked for nothing"
 
     async def test_its_scope_is_structured_rather_than_prose(self, client, investigated):
         proposed = await recommendations(client, investigated)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { humanise, sar, sidesOf } from '../../investigation/display'
+import { humanise, roundPhrase, sar, sidesOf } from '../../investigation/display'
 import type {
   Breakdown, HeldCause, LineComparison, MatchState, OverlapPurchase, Provisional,
   ReconPosition, Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
@@ -156,7 +156,7 @@ export function ReconciliationTab({
                 <Notice key={notice} tone="warn">{notice}</Notice>
               ))}
               <p className="text-xs text-slate-500">
-                From round {view.roundNumber}. Unlike the checks below, a bridge is pinned to the
+                From {roundPhrase(view.roundNumber)}. Unlike the checks below, a bridge is pinned to the
                 round that built it. What an exception <em>means</em> for the audit is in
                 Investigation, where the same issues carry their evidence and reasoning.
               </p>

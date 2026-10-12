@@ -4,7 +4,7 @@ import { investigationApi } from '../../investigation/api'
 import { ANALYSIS_SECTIONS, type AnalysisSectionKey } from '../../navigation'
 import type {
   DocumentKindOption, EvidenceView, ExceptionLogView, FlagsView, InvestigationView,
-  PendingRound, ReconciliationView, ValidationView,
+  NextRun, PendingRound, ReconciliationView, ValidationView,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
@@ -34,6 +34,7 @@ export function AnalysisTab({
   isRunning = false,
   onRunRound,
   hasRounds,
+  nextRun = null,
   kindOptions = [],
   onRaiseFinding,
   onGoToCorrespondence,
@@ -57,6 +58,8 @@ export function AnalysisTab({
    *  said its figures are behind the auditor's decisions. */
   onRunRound?: () => void
   hasRounds: boolean
+  /** What a run started now would be, so the empty state names planning when it is that. */
+  nextRun?: NextRun | null
   //: For the document picker behind "ask for a document" on an issue. The
   //  workspace already holds this fixed list, so it is passed down rather than
   //  fetched again here.
@@ -239,7 +242,11 @@ export function AnalysisTab({
           <StateNotice
             tone="empty"
             title="No investigation has been run"
-            message="Settle the readings on Documents and run the investigation from the end of them. Validation and Reconciliation work from the attached files and have something to say already."
+            message={
+              nextRun?.planning
+                ? "Nothing on the case can be tested line by line yet. Run planning from the end of Documents: it runs every check the return supports and proposes the evidence each of its lines needs. Planning is not one of the two rounds."
+                : "Settle the readings on Documents and run the investigation from the end of them. Validation and Reconciliation work from the attached files and have something to say already."
+            }
           />
         ) : flags ? (
           <div className="space-y-4">

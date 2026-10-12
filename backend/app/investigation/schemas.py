@@ -414,6 +414,32 @@ class RoundSummary(Model):
     #: Seconds per phase, in the order they ran. Empty on a round that ran
     #: before this was measured, which means not measured rather than instant.
     phase_seconds: dict = {}
+    #: ``Planning`` or ``Round n``, from the number. Named here so no screen
+    #: prints "Round 0" for the stage that is not one of the two.
+    label: str = ""
+    planning: bool = False
+
+    @model_validator(mode="after")
+    def _named(self) -> "RoundSummary":
+        from .stages import PLANNING_ROUND, round_label
+
+        self.label = round_label(self.round_number)
+        self.planning = self.round_number == PLANNING_ROUND
+        return self
+
+
+class NextRunOut(Model):
+    """What a run started now would be: planning, the next of the two rounds, or none."""
+
+    round_number: int
+    planning: bool
+    label: str
+    #: Why it is the one it is.
+    reason: str
+    #: Set where no run may start, saying why.
+    refused: str = ""
+    #: Of the two rounds, how many are still to run.
+    rounds_left: int
 
 
 class ReadingAnswer(Model):
@@ -638,6 +664,10 @@ class InvestigationSummary(Model):
     #: Beside the decisions still owed, because a screen that shows one without
     #: the other tells an auditor what is left and never that the rest landed.
     pending_round: PendingRound = PendingRound()
+    #: What the run button would start. Decided by the server, the same way the
+    #: run itself decides, so the button cannot promise "Round 1" and start
+    #: planning.
+    next_run: NextRunOut | None = None
 
 
 # ------------------------------------------- tab 2: validation & calculations
@@ -882,7 +912,9 @@ class ValidationElsewhere(Model):
 
 
 class ValidationView(Model):
-    round_number: int
+    #: Null where no round has run. Not 0: 0 is the planning stage, a round
+    #: like any other on these screens.
+    round_number: int | None
     sections: list[ValidationSection]
     #: The round's own summary, across every category it ran.
     totals: dict
@@ -1784,7 +1816,7 @@ class HeldCauseOut(Model):
 
 
 class ReconciliationView(Model):
-    round_number: int
+    round_number: int | None
     #: Grouped for reading: the net position, then each side.
     sides: list[ReconciliationSideOut] = []
     #: Every bridge, flat, as the API has always returned them.
@@ -2022,7 +2054,7 @@ class FlagDetail(Model):
 
 
 class FlagsView(Model):
-    round_number: int
+    round_number: int | None
     flags: list[FlagRow]
     counts: dict
     #: Each issue seen against the round before it. Empty in round 1, where
@@ -2178,11 +2210,18 @@ class UnsolicitedDocument(Model):
 
 
 class EvidenceView(Model):
-    round_number: int
+    round_number: int | None
     recommendations: list[RecommendationOut]
     requests: list[TaxpayerRequestOut]
     #: What arrived against nothing that was asked for.
     unsolicited: list[UnsolicitedDocument] = []
+    #: ``Planning`` or ``Round n``; empty where no round has run.
+    round_label: str = ""
+    planning: bool = False
+    #: What the return declares, line by line, and where the case stands on the
+    #: evidence each line needs - as the round saw it. Empty where the round
+    #: had no return to read.
+    assessment: dict = {}
 
 
 # ------------------------------------------------------------ tabs 6, 7, 8
@@ -2199,7 +2238,7 @@ class RegulatoryEntry(Model):
 
 
 class RegulatoryView(Model):
-    round_number: int
+    round_number: int | None
     corpus_loaded: bool
     corpus_name: str | None
     entries: list[RegulatoryEntry]
@@ -2224,7 +2263,7 @@ class AssessmentIssue(Model):
 
 
 class AssessmentView(Model):
-    round_number: int
+    round_number: int | None
     materiality: dict
     issues: list[AssessmentIssue]
     findings: list[dict]
@@ -3304,7 +3343,7 @@ class OutcomeView(Model):
     status: OutcomeStatus
     status_label: str
     version: int
-    round_number: int
+    round_number: int | None
     materiality: dict
     counters: OutcomeCounters
     #: What was reviewed: datasets, rounds and evidence received.
@@ -4003,7 +4042,7 @@ class FindingGroupOut(Model):
 class FindingsPageOut(Model):
     """Everything the round produced, in six groups and one shape."""
 
-    round_number: int = 0
+    round_number: int | None = None
     #: The denominator every exposure share is read against. Null where no VAT
     #: return has been attached, and then nothing on the page is banded.
     net_vat: Decimal | None = None

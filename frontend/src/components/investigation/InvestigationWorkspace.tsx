@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
+import { roundLabel, roundPhrase } from '../../investigation/display'
 import type {
   EvidenceView,
   InvestigationSummary,
@@ -311,6 +312,9 @@ export function InvestigationWorkspace({
   const viewingRound = pinnedRound ?? latest
   const isPinned = pinnedRound !== null && pinnedRound !== latest
   const hasRounds = summary.rounds.length > 0
+  // The first of the two rounds is the initial one whether or not planning
+  // came before it; the server records planning as planning whatever is sent.
+  const nextTrigger: 'INITIAL' | 'ENHANCED' = (summary.nextRun?.roundNumber ?? 1) <= 1 ? 'INITIAL' : 'ENHANCED'
   // Requests only exist once one has been raised, which is what makes round 2
   // round 2. In round 1 the whole tracking surface is absent rather than empty.
   const hasRequests = (evidence?.requests.length ?? 0) > 0
@@ -327,7 +331,8 @@ export function InvestigationWorkspace({
 
   return (
     <div className="space-y-4">
-      <JourneyStrip summary={summary} outcome={outcome} cycles={summary.rounds.length} />
+      <JourneyStrip summary={summary} outcome={outcome}
+                    cycles={summary.rounds.filter((round) => !round.planning).length} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav className="-mb-px flex flex-wrap gap-1 border-b border-slate-200" aria-label="Investigation">
@@ -383,9 +388,9 @@ export function InvestigationWorkspace({
                 className="field-input w-auto py-1 text-xs"
                 aria-label="Investigation round"
               >
-                <option value="">Latest (Round {latest})</option>
+                <option value="">Latest ({roundLabel(latest)})</option>
                 {summary.rounds.map((round) => (
-                  <option key={round.id} value={round.roundNumber}>Round {round.roundNumber}</option>
+                  <option key={round.id} value={round.roundNumber}>{roundLabel(round.roundNumber)}</option>
                 ))}
               </select>
             </label>
@@ -395,7 +400,7 @@ export function InvestigationWorkspace({
 
       {isPinned ? (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          Viewing Round {pinnedRound} as it stood - a read-only snapshot of what was known then.
+          Viewing {roundLabel(pinnedRound)} as it stood - a read-only snapshot of what was known then.
         </p>
       ) : null}
 
@@ -407,6 +412,7 @@ export function InvestigationWorkspace({
         <RoundProgressModal
           caseId={caseId}
           trigger={runningTrigger ?? 'INITIAL'}
+          planning={summary.nextRun?.planning ?? false}
           error={runError}
           onClose={() => {
             setRunningTrigger(null)
@@ -443,7 +449,7 @@ export function InvestigationWorkspace({
               {hasRequests && evidence ? (
                 <section>
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Evidence requests · round {evidence.roundNumber}
+                    Evidence requests{evidence.roundNumber !== null ? ` · ${roundPhrase(evidence.roundNumber)}` : ''}
                   </h2>
                   <p className="mt-0.5 mb-3 text-xs text-slate-500">
                     What was asked of the taxpayer, and the letter composed from it.
@@ -472,7 +478,7 @@ export function InvestigationWorkspace({
             <div className="space-y-4">
               {summary.pendingRound ? (
                 <RoundPending pending={summary.pendingRound} isRunning={isRunning}
-                              onRunRound={() => void askFirst('ENHANCED')} />
+                              onRunRound={() => void askFirst(nextTrigger)} />
               ) : null}
               {/* The round runs from the desk's own header, beside the count of
                   what is left: the two belong together, and the button at the
@@ -482,11 +488,11 @@ export function InvestigationWorkspace({
                 onRefresh={refresh}
                 run={{
                   hasRounds,
-                  nextRound: (summary.latestRound ?? 0) + 1,
+                  next: summary.nextRun,
                   readiness: summary.readiness,
                   isRunning,
                   waiting: decisionsWaiting,
-                  onRunRound: () => void askFirst(hasRounds ? 'ENHANCED' : 'INITIAL'),
+                  onRunRound: () => void askFirst(nextTrigger),
                 }}
               />
               <ReviewProgress {...finishing} />
@@ -518,8 +524,9 @@ export function InvestigationWorkspace({
           //  decisions a round takes up are actually made. ENHANCED once a
           //  round exists, which on this banner it always does - it only shows
           //  where a round has already run and left work behind.
-          onRunRound={() => void askFirst(hasRounds ? 'ENHANCED' : 'INITIAL')}
+          onRunRound={() => void askFirst(nextTrigger)}
           hasRounds={hasRounds}
+          nextRun={summary.nextRun}
           kindOptions={summary.kindOptions}
           onRaiseFinding={goToRaiseFinding}
           onGoToCorrespondence={goToCorrespondence}

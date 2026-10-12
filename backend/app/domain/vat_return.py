@@ -104,6 +104,14 @@ INPUT_VAT_BOXES: tuple[str, ...] = (
     "imports_reverse_charge",
 )
 
+#: The words a return's line uses for supplies to government bodies, as the
+#: form itself writes them, in either language - including sales through the
+#: government procurement platform. A line carrying them is a different
+#: population from the standard-rate line beside it: the same rate, evidenced
+#: by the contracts with the bodies supplied. Read from the wording rather than
+#: the line's number, because the number differs between versions of the form.
+GOVERNMENT_LINE_WORDINGS: tuple[str, ...] = ("government", "حكومي", "منصة اعتماد")
+
 #: Errors up to this amount may be corrected in the next return; above it an
 #: amended return is generally required. Confirm the current limit with ZATCA.
 CORRECTION_LIMIT = "5000.00"

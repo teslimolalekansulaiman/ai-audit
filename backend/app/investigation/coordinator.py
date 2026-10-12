@@ -84,6 +84,7 @@ from .models import (
     InvestigationRound,
 )
 from .signals import Signal, same_figure
+from .stages import in_round
 
 #: Hypotheses worked in one pass. Bounded so a case with forty signals cannot
 #: silently become two hundred model calls.
@@ -299,7 +300,8 @@ def _measured_now(record: Hypothesis, signal: Signal) -> None:
     so the change of footing is on the question rather than lost.
     """
     first = {
-        "first_raised_by": f"the investigator, in round {record.opened_round}",
+        # The investigator runs only within a run, so its round is always one.
+        "first_raised_by": f"the investigator, {in_round(record.opened_round)}",
         "first_raised_key": record.signal_key,
     }
     record.signal_detail = {**_carried(record.signal_detail), **first, **signal.detail}

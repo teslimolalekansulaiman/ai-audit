@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { count, sar } from '../../investigation/display'
+import { count, roundPhrase, sar } from '../../investigation/display'
 import type {
-  AskKind, DocumentKindOption, EvidenceView, FlagsView, Recommendation, ReviewCompleted,
-  ReviewStatus,
+  AskKind, DocumentKindOption, EvidenceView, FlagsView, Recommendation, ReturnAssessment,
+  ReviewCompleted, ReviewStatus,
 } from '../../investigation/types'
 import { EmptyState, Notice } from './primitives'
 import { EvidencePlan } from './EvidencePlan'
+import { ReturnPopulations } from './ReturnPopulations'
 import { IssueCard } from './IssueCard'
 import { IssueDetailPanel } from './IssueDetailPanel'
 import { ReviewCompleteModal } from './ReviewCompleteModal'
@@ -85,12 +86,35 @@ export function InvestigationSection({
   const [asking, setAsking] = useState<AskKind | null>(null)
   const opened = flags.flags.find((flag) => flag.flagId === openId) ?? null
 
+  /** What the return declares and the documents it calls for: the output of
+      planning, and of every round for whatever the case still cannot test. */
+  const assessment = evidence && Array.isArray((evidence.assessment as ReturnAssessment).populations)
+    ? (evidence.assessment as ReturnAssessment)
+    : null
+  const plan = (
+    <>
+      {assessment ? <ReturnPopulations assessment={assessment} /> : null}
+      {evidence ? <EvidencePlan caseId={caseId} view={evidence} onRefresh={onRefresh} /> : null}
+    </>
+  )
+
   if (flags.flags.length === 0) {
+    // The plan still shows. On a case holding only the return, nothing being
+    // raised is the ordinary result, and the evidence the return calls for is
+    // the whole of what the run produced.
     return (
-      <EmptyState
-        title="Nothing was raised"
-        message="The checks that could run found nothing worth an auditor's attention. That is a result, not an error - the Validation section says how much of the rulebook the attached files supported."
-      />
+      <div className="space-y-4">
+        {evidence?.planning ? <PlanningBanner /> : null}
+        <EmptyState
+          title="Nothing was raised"
+          message={
+            evidence?.planning
+              ? "The checks the documents on the case support found nothing worth an auditor's attention. The Validation section says which ran and which wait on the registers."
+              : "The checks that could run found nothing worth an auditor's attention. That is a result, not an error - the Validation section says how much of the rulebook the attached files supported."
+          }
+        />
+        {plan}
+      </div>
     )
   }
 
@@ -106,6 +130,7 @@ export function InvestigationSection({
 
   return (
     <div className="space-y-4">
+      {evidence?.planning ? <PlanningBanner /> : null}
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-900">
@@ -119,7 +144,7 @@ export function InvestigationSection({
               ? `SAR ${sar(String(exposure))} of VAT under review across them.`
               : 'No VAT impact is calculable from what is held.'}
             {carried.length > 0
-              ? ` ${carried.length} carried forward from round ${flags.roundNumber - 1}.`
+              ? ` ${carried.length} carried forward from ${roundPhrase((flags.roundNumber ?? 1) - 1)}.`
               : ''}
           </p>
         </div>
@@ -207,12 +232,10 @@ export function InvestigationSection({
         />
       ) : null}
 
-      {/* The section ends by producing the ask. In round 1 that is the whole
-          point of having done the analysis; in round 2 it is what is still
-          outstanding after the taxpayer answered. */}
-      {evidence ? (
-        <EvidencePlan caseId={caseId} view={evidence} onRefresh={onRefresh} />
-      ) : null}
+      {/* The section ends by producing the ask. In planning and round 1 that
+          is the whole point of having done the analysis; in round 2 it is what
+          is still outstanding after the taxpayer answered. */}
+      {plan}
 
       <Notice>
         Every issue above consolidates the checks that share a cause. Open one to see the transactions,
@@ -222,6 +245,25 @@ export function InvestigationSection({
   )
 }
 
+
+/**
+ * Planning, said once at the top: what it is, and what it is not.
+ *
+ * Without it a planning run reads as a thin Round 1, and an auditor counts it
+ * against the two.
+ */
+function PlanningBanner() {
+  return (
+    <section className="rounded-xl border border-sky-200 bg-sky-50/60 px-5 py-3.5" aria-label="Planning">
+      <p className="text-sm font-semibold text-slate-900">Planning - not one of the two rounds</p>
+      <p className="mt-0.5 max-w-3xl text-xs leading-relaxed text-slate-600">
+        Nothing on the case can be tested line by line yet, so this run assessed the return: every check
+        the documents on the case support has run, and the evidence each line of the return needs is
+        proposed below. Once the taxpayer&apos;s documents are on the case, the next run is Round 1.
+      </p>
+    </section>
+  )
+}
 
 /**
  * How far the review has got, and the button that finishes it.

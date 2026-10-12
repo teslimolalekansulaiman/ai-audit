@@ -452,6 +452,14 @@ class VatReturnBox(Base):
     amount: Mapped[Decimal | None] = _money(nullable=True)
     vat: Mapped[Decimal | None] = _money(nullable=True)
     raw_label: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The box's adjustments, where the form carries an adjustment column.
+    adjustment: Mapped[Decimal | None] = _money(nullable=True)
+    #: The rows the box was summed from, each with its own number, wording,
+    #: figures and stated rate. Kept because one box can hold populations that
+    #: are evidenced differently - box 1 holds the standard rate, the reduced
+    #: rate and supplies to government bodies. Empty for a return read before
+    #: they were kept; a round re-reads such a return from its file.
+    lines: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]", default=list)
 
 
 class RegisterRow(Base):
@@ -562,6 +570,17 @@ class InvestigationRound(Base):
     #: mean instant, and nothing should average over it as though it were zero.
     phase_seconds: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}", default=dict)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What the return declared and the evidence each part of it needed, as
+    #: this round found it: every population with its figures and priority,
+    #: each document it needs and where the case stood on it - held, asked for
+    #: and outstanding, asked for by this round, below the planning threshold,
+    #: or set aside by the investigation with its reason. See
+    #: :mod:`app.investigation.return_evidence`. Kept on the round because the
+    #: answer depends on what the case held that day, and a later screen must
+    #: show what this round saw rather than what the case holds now.
+    evidence_assessment: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default="{}", default=dict
+    )
 
 
 class RoundInput(Base):

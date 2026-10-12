@@ -23,9 +23,12 @@ type StageKey = (typeof STAGES)[number]['key']
 function reached(summary: InvestigationSummary, outcome: OutcomeView | null): StageKey {
   if (outcome?.status === 'FINALIZED') return 'report'
   if (outcome && outcome.counters.findings > 0) return 'outcome'
-  if (summary.rounds.length > 0) return 'flags'
+  // Planning is the initial assessment: it tests nothing the taxpayer was asked
+  // about, so a case that has only planned has not reached its flags.
+  if (summary.rounds.some((round) => !round.planning)) return 'flags'
   const uploaded = summary.pack.some((slot) => slot.status !== 'NOT_UPLOADED')
   if (summary.additionalEvidence.length > 0) return 'received'
+  if (summary.rounds.length > 0) return 'assessment'
   if (uploaded) return 'investigation'
   return 'assessment'
 }
@@ -67,8 +70,8 @@ export function JourneyStrip({
       </ol>
       {cycles > 1 ? (
         <p className="mt-1 text-[11px] text-slate-500">
-          {cycles} investigation rounds so far - evidence and re-investigation repeat until the
-          auditor is satisfied.
+          Both investigation rounds have run. What the second could not settle is recorded as
+          further evidence required, not run again.
         </p>
       ) : null}
     </nav>

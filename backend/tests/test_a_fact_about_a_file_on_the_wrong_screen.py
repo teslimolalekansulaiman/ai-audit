@@ -111,20 +111,22 @@ class TestASectionSaysWhichFileItIsAbout:
         )
 
     @pytest.mark.asyncio
-    async def test_the_vat_return_draws_no_section_and_so_needs_the_fallback(self, client, investigated):
-        """Which is why the fallback group is not decoration.
+    async def test_the_vat_return_draws_its_own_section_for_its_observations(self, client, investigated):
+        """The return regained a category, and its observations moved onto it.
 
-        The return's checks were taken off this screen - it is the authority's
-        record of what was filed, not something audited here - so its category
-        is empty and no section is drawn for it. Its observations are about the
-        *export*: a box the workbook did not carry, a sales box that came
-        through negative. Those still have to be shown, and with nowhere to sit
-        they land under "About the files". If the return ever regains a
-        category this fails, which is the moment to move them onto it.
+        Its checks had been taken off this screen - it is the authority's record
+        of what was filed, not something audited here - so no section was drawn
+        and its observations landed under "About the files". The checks the
+        return alone supports are back as checks of the uploaded copy: its
+        totals against their boxes, each line's tax against its rate. So the
+        return has a section again, declaring its document, and an observation
+        about the export - a box the workbook did not carry, a sales box that
+        came through negative, a copy that does not add up - sits on the
+        return's own card beside the checks it qualifies.
         """
         sections = await _sections(client, investigated)
         drawn = {section["document_kind"] for section in sections.values()}
-        assert DocumentKind.VAT_RETURN.value not in drawn
+        assert DocumentKind.VAT_RETURN.value in drawn
 
 
 class TestTheObservationSitsOnItsOwnFilesCard:

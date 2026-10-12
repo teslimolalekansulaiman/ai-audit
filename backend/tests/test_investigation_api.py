@@ -168,10 +168,12 @@ class TestPartialData:
     async def test_a_return_alone_skips_the_register_rules(self, client, case_id, pack):
         """A missing register must be reported, never assumed clean.
 
-        The return itself no longer has rules of its own to run. It is ZATCA's
-        record of what was filed, and the checks that re-derived its boxes from
-        each other were removed - so what a return-only case demonstrates is
-        that the register rules decline rather than pass.
+        And what needs only the return runs on the return alone: its totals
+        against their lines, each line's tax against its rate, the tax due
+        against its parts. Those run as checks of the copy - a return that does
+        not add up is a question about the file the auditor was given, not a
+        finding about what was filed - and none of them declines for want of a
+        register it never reads. The register rules decline rather than pass.
         """
         await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
         await _run_round(client, case_id)
@@ -180,8 +182,10 @@ class TestPartialData:
         results = [r for section in view["sections"] for r in section["results"]]
         by_code = {r["rule_code"]: r for r in results}
 
-        assert not [code for code in by_code if code.startswith("VR-") and code != "VR-ADJ-001"], (
-            "the return's own arithmetic is not audited"
+        own = ("VR-TOT-001", "VR-TOT-002", "VR-RAT-001", "VR-DUE-001")
+        assert all(code in by_code for code in own), "the return's own arithmetic did not run"
+        assert not [code for code in own if by_code[code]["status"] == "NOT_RUN"], (
+            "a check that reads only the return declined on a case holding the return"
         )
         assert by_code["SR-ARI-001"]["status"] == "NOT_RUN"
         assert by_code["SR-ARI-001"]["skipped_reason"], "skipped without a reason"

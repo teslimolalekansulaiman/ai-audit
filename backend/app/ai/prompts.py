@@ -1534,7 +1534,9 @@ CASE_INVESTIGATION = PromptTemplate(
     # 1.1.0 gives the investigator the books, lets its report propose the
     # relationships between documents it reasons its way to, and makes a
     # framing fact cite what shows it - and forbids it explaining anything.
-    version="1.1.0",
+    # 1.2.0 says which run this is - planning or one of the two rounds - and
+    # has the report weigh the documents the return's lines call for.
+    version="1.2.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n"
         "You are the investigator on this case. The deterministic checks have "
@@ -1576,7 +1578,18 @@ CASE_INVESTIGATION = PromptTemplate(
         "the evidence that would settle it is the point of raising it.\n"
         "- Say what to ask the taxpayer for, precisely: which document or which "
         "explanation, for which period, about which parties or transactions, "
-        "and what it would settle.\n\n"
+        "and what it would settle.\n"
+        "- Weigh the evidence the return calls for. The brief lists, line by "
+        "line, the documents the platform proposes to request because each "
+        "line of the return is normally tested against them. Decide for each "
+        "whether this case actually needs it, from the return, what the "
+        "taxpayer is registered to do, why the case was opened and what the "
+        "case already holds - and say why. A document is not required where "
+        "the line it serves cannot be at issue on this case, or where something "
+        "already held answers what it would. Raise or lower a priority only "
+        "with a reason. Where a line needs evidence no listed document gives, "
+        "add it, naming the line. A line you decide nothing about stays as "
+        "proposed; the auditor decides what is asked.\n\n"
         "What you never do.\n"
         "- Calculate. Every figure you write must appear in the brief or come "
         "back from a look, written exactly as it was given. To add, subtract, "
@@ -1601,7 +1614,7 @@ CASE_INVESTIGATION = PromptTemplate(
         "establish."
     ),
     user_prompt=(
-        "Case {case_id}, round {round_number}.\n\n"
+        "Case {case_id}, {stage}.\n\n"
         "{brief}\n\n"
         "What you can ask the platform to look at. Each request is one look:\n"
         "{tools}\n\n"
@@ -1644,10 +1657,26 @@ CASE_INVESTIGATION = PromptTemplate(
         '      "document": <a document kind, for a DOCUMENT ask; otherwise null>,\n'
         '      "why": <which hypothesis it settles, and how>,\n'
         '      "priority": <HIGH, MEDIUM or LOW>\n'
-        "    }}]\n"
+        "    }}],\n"
+        '    "evidence": {{\n'
+        '      "decisions": [{{\n'
+        '        "candidate": <a candidate exactly as the brief writes it, line|DOCUMENT>,\n'
+        '        "required": <true or false>,\n'
+        '        "why": <why this case does or does not need it>,\n'
+        '        "priority": <CRITICAL, HIGH, MEDIUM or LOW to change it, or null to leave it>\n'
+        "      }}],\n"
+        '      "additional": [{{\n'
+        '        "population": <a line of the return exactly as the brief writes it>,\n'
+        '        "document": <a document kind no candidate for that line names>,\n'
+        '        "why": <what about this case makes the line need it>,\n'
+        '        "priority": <CRITICAL, HIGH, MEDIUM or LOW>\n'
+        "      }}]\n"
+        "    }}\n"
         "  }}}}\n"
-        "At most {max_hypotheses} hypotheses, {max_requests} requests, {max_facts} facts and "
-        "{max_relationships} relationships. A few well-founded ones are worth more than many. "
+        "At most {max_hypotheses} hypotheses, {max_requests} requests, {max_facts} facts, "
+        "{max_relationships} relationships and {max_additions} additional documents. A few "
+        "well-founded ones are worth more than many. Decide on the candidates you have a reason "
+        "about and leave the rest; where the brief lists none, leave evidence out. "
         "If the case raises nothing beyond what is already raised, report no hypotheses: that "
         "is a real answer. A fact that cites nothing you were shown is not recorded, and a "
         "relationship is filed for the auditor to confirm - it is measured by the platform, "

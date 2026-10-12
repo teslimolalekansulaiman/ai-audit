@@ -27,7 +27,7 @@ import re
 import uuid
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.accounts import ROLES
@@ -57,6 +57,7 @@ from .models import (
 from .recon_labels import BRIDGE_LABELS, SIDE_LABELS
 from .ref_names import readable, said
 from .signals import same_figure
+from .stages import round_label
 
 
 class Refused(ValueError):
@@ -468,7 +469,7 @@ async def _measured(
     for record, probe in parsed:
         stored = recorded.get(record.id)
         if record.status is ProbeState.ACCEPTED and stored is not None:
-            result, measured_in = stored, f"round {latest.round_number}"
+            result, measured_in = stored, round_label(latest.round_number).lower()
         else:
             if ctx is None:
                 ctx = await build_rule_context(session, case_id)
@@ -494,15 +495,14 @@ async def listed(session: AsyncSession, case_id: uuid.UUID) -> dict:
     And whether a round is still to come, so a figure measured now is not
     promised a round that will never record it: a case runs two and no third.
     """
-    from .orchestrator import MAX_ROUNDS
+    from .stages import next_run
 
-    ran = await session.scalar(
-        select(func.count(InvestigationRound.id)).where(InvestigationRound.case_id == case_id)
-    )
     return {
         "relationships": await _measured(session, case_id, await _held(session, case_id)),
         "vocabulary": vocabulary(),
-        "rounds_left": (ran or 0) < MAX_ROUNDS,
+        # Planning is not one of the two, so a case that has only planned
+        # still has both rounds to come.
+        "rounds_left": not (await next_run(session, case_id)).refused,
     }
 
 

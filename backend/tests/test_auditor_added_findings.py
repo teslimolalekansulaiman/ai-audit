@@ -134,7 +134,8 @@ class TestItSitsBesideTheSystemsOwn:
         """
         added = await _add(client, case_id, status="CONFIRMED", vat_impact="900.00")
         view = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
-        assert view["round_number"] == 0
+        # No round: null, not 0. Round 0 is planning, a round like any other.
+        assert view["round_number"] is None
         assert [f["id"] for f in view["findings"]] == [added["id"]]
         assert view["counters"]["findings"] == 1
         assert view["counters"]["confirmed_vat_impact"] == "900.00"

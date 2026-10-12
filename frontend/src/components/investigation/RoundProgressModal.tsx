@@ -10,6 +10,8 @@ interface Props {
   caseId: string
   /** What the round is; shown while the first phase is still starting. */
   trigger: 'INITIAL' | 'ENHANCED'
+  /** Whether the run is planning rather than one of the two rounds. */
+  planning?: boolean
   /** Set when the round failed, so the modal reports it instead of waiting. */
   error: string | null
   onClose: () => void
@@ -30,7 +32,7 @@ interface Props {
  * would be easier and would say the same thing whether or not anything was
  * happening, which is the failure this is meant to prevent.
  */
-export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
+export function RoundProgressModal({ caseId, trigger, planning = false, error, onClose }: Props) {
   const [progress, setProgress] = useState<RoundProgress | null>(null)
 
   useEffect(() => {
@@ -78,9 +80,11 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
             <h2 id="round-progress-title" className="text-lg font-semibold text-slate-900">
               {error
                 ? 'The investigation stopped'
-                : trigger === 'INITIAL'
-                  ? 'Running the initial investigation'
-                  : 'Running the follow-up investigation'}
+                : planning
+                  ? 'Planning the investigation'
+                  : trigger === 'INITIAL'
+                    ? 'Running the initial investigation'
+                    : 'Running the follow-up investigation'}
             </h2>
             <p className="mt-0.5 text-sm text-slate-500">
               {/* It used to say "Nothing was recorded against the case", which

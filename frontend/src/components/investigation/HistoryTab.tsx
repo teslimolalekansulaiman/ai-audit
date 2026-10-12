@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useReference } from '../../context/reference'
-import { humanise } from '../../investigation/display'
+import { humanise, roundLabel } from '../../investigation/display'
 import type { TimelineEntry } from '../../investigation/types'
 import type { StatusEvent } from '../../types'
 import { EmptyState } from './primitives'
@@ -140,9 +140,9 @@ export function CaseHistory({
               <p className={`text-sm ${moment.turn ? 'font-semibold text-slate-900' : 'text-slate-700'}`}>
                 {moment.title}
               </p>
-              {moment.roundNumber ? (
+              {moment.roundNumber !== null ? (
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                  Round {moment.roundNumber}
+                  {roundLabel(moment.roundNumber)}
                 </span>
               ) : null}
             </div>

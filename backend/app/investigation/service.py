@@ -51,6 +51,7 @@ from . import (
     readings,
     reassessment,
     receipts_service,
+    stages,
     superseding,
 )
 from . import correspondence as corr
@@ -377,6 +378,18 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
         pending_round=_pending_round_out(
             await pending_round.preview(session, case_id, rounds[-1] if rounds else None)
         ),
+        next_run=_next_run_out(await stages.next_run(session, case_id)),
+    )
+
+
+def _next_run_out(found: stages.NextRun) -> S.NextRunOut:
+    return S.NextRunOut(
+        round_number=found.round_number,
+        planning=found.planning,
+        label=found.label,
+        reason=found.reason,
+        refused=found.refused,
+        rounds_left=found.rounds_left,
     )
 
 
@@ -975,7 +988,7 @@ def _join(parts: list[str]) -> str:
 async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.ValidationView:
     round_ = await resolve_round(session, case_id, round_number)
     if round_ is None:
-        return S.ValidationView(round_number=0, sections=[], totals={})
+        return S.ValidationView(round_number=None, sections=[], totals={})
 
     results = (
         (
@@ -1205,7 +1218,7 @@ async def reconciliation_view(
 ) -> S.ReconciliationView:
     round_ = await resolve_round(session, case_id, round_number)
     if round_ is None:
-        return S.ReconciliationView(round_number=0, reconciliations=[], notices=list(_NOTICES))
+        return S.ReconciliationView(round_number=None, reconciliations=[], notices=list(_NOTICES))
     records = (
         (await session.execute(select(Reconciliation).where(Reconciliation.round_id == round_.id)))
         .scalars()
@@ -2329,7 +2342,7 @@ def _found_by(flag_code: str, has_rules: bool) -> list[str]:
 async def flags_view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.FlagsView:
     round_ = await resolve_round(session, case_id, round_number)
     if round_ is None:
-        return S.FlagsView(round_number=0, flags=[], counts={})
+        return S.FlagsView(round_number=None, flags=[], counts={})
     rows = await _flag_rows(session, round_)
     flags = [_to_row(state, flag) for state, flag in rows]
     counts: dict[str, int] = {}
@@ -2934,7 +2947,7 @@ async def evidence_view(
         # exist, and the endpoint that had just created one then could not
         # find it in the view.
         return S.EvidenceView(
-            round_number=0,
+            round_number=None,
             recommendations=[],
             requests=await _requests_view(session, case_id),
             unsolicited=await _unsolicited(session, case_id),
@@ -2992,9 +3005,12 @@ async def evidence_view(
 
     return S.EvidenceView(
         round_number=round_.round_number,
+        round_label=stages.round_label(round_.round_number),
+        planning=round_.round_number == stages.PLANNING_ROUND,
         recommendations=recommendations,
         requests=requests,
         unsolicited=await _unsolicited(session, case_id),
+        assessment=dict(round_.evidence_assessment or {}),
     )
 
 
@@ -3039,7 +3055,7 @@ async def regulatory_view(
     loaded = await reg.corpus_loaded(session)
     name = await reg.corpus_name(session)
     if round_ is None:
-        return S.RegulatoryView(round_number=0, corpus_loaded=loaded, corpus_name=name, entries=[])
+        return S.RegulatoryView(round_number=None, corpus_loaded=loaded, corpus_name=name, entries=[])
 
     entries: list[S.RegulatoryEntry] = []
     for state, flag in await _flag_rows(session, round_):
@@ -3085,7 +3101,7 @@ async def assessment_view(
     materiality = MaterialityPolicy()
     if round_ is None:
         return S.AssessmentView(
-            round_number=0,
+            round_number=None,
             materiality=materiality.describe(),
             issues=[],
             findings=[],

@@ -68,6 +68,7 @@ from .models import (
 from .orchestrator import build_rule_context
 from .ref_names import readable
 from .signals import Signal, Signals, cause_for_key, collect, raised_by_auditor
+from .stages import NOTHING_IN_PLANNING, PLANNING_ROUND
 
 
 async def _hypotheses(session: AsyncSession, case_id: uuid.UUID) -> list[Hypothesis]:
@@ -267,6 +268,8 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
         unavailable = (
             "Run an investigation round first - there is nothing measured to investigate yet."
             if snapshot is None or snapshot.round is None
+            else NOTHING_IN_PLANNING
+            if snapshot.round.round_number == PLANNING_ROUND
             else "Nothing in this round fell outside its expected band, so there is nothing to explain."
         )
 
