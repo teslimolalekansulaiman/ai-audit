@@ -12,7 +12,6 @@ import { RoundPending } from './RoundPending'
 import { SectionChips } from './primitives'
 import { InvestigationSection, ReviewProgress } from './InvestigationSection'
 import { OptionBFindings } from './OptionBFindings'
-import { QuestionsPanel } from './QuestionsPanel'
 import { ReconciliationTab } from './ReconciliationTab'
 import { ValidationTab } from './ValidationTab'
 
@@ -236,26 +235,21 @@ export function AnalysisTab({
             {pendingRound ? (
               <RoundPending pending={pendingRound} onRunRound={onRunRound} isRunning={isRunning} />
             ) : null}
-            {questions ? (
-              <QuestionsPanel
-                caseId={caseId}
-                round={round}
-                view={questions}
-                kindOptions={kindOptions}
-                onRefresh={() => { setDecided((n) => n + 1); onRefresh() }}
-              />
-            ) : null}
+            {/* The issues, what no check looks for, and what to ask for, as
+                one inbox. It is handed the observations and the plan with the
+                issues, rather than three panels each drawing its own list. */}
             <InvestigationSection
               caseId={caseId}
               round={round}
               flags={flags}
               evidence={evidence}
+              questions={questions}
               kindOptions={kindOptions}
               onRaiseFinding={onRaiseFinding}
               onGoToCorrespondence={onGoToCorrespondence}
               onGoToFindings={onGoToFindings}
               onRefresh={onRefresh}
-              />
+            />
           </div>
         ) : (
           <StateNotice tone="loading" title="Loading" message="Fetching the issues." />

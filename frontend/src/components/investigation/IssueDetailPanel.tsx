@@ -41,6 +41,7 @@ export function IssueDetailPanel({
   onClose,
   onDecided,
   inline = false,
+  stickyDecision,
 }: {
   caseId: string
   round: number | null
@@ -49,7 +50,9 @@ export function IssueDetailPanel({
   requests: Recommendation[]
   kindOptions?: DocumentKindOption[]
   onClose: () => void
-  onDecided: () => void
+  /** Told what was recorded, in a sentence, for a screen that wants to say so
+   *  after its own refresh has redrawn the issue. */
+  onDecided: (what?: string) => void
   /**
    * Rendered as the right-hand side of a page rather than over one.
    *
@@ -60,6 +63,16 @@ export function IssueDetailPanel({
    * way, which is the point of it being a flag rather than a second component.
    */
   inline?: boolean
+  /**
+   * Keep the decision on screen while the evidence above it scrolls past.
+   *
+   * The drawer always does: it scrolls on its own, so the bar sticks to its
+   * foot. A page decides for itself. The findings page leaves it in the flow;
+   * the Investigation inbox, where an issue runs to five sections, keeps it
+   * stuck to the foot of what the panel scrolls in - the detail column on a
+   * wide screen, the window on a narrow one.
+   */
+  stickyDecision?: boolean
 }) {
   const [detail, setDetail] = useState<FlagDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -362,7 +375,7 @@ export function IssueDetailPanel({
           reassessment={reassessment}
           kindOptions={kindOptions}
           onDecided={onDecided}
-          inline={inline}
+          sticky={stickyDecision ?? !inline}
         />
       </aside>
   )
@@ -386,16 +399,16 @@ export function IssueDetailPanel({
  * because a person said so.
  */
 function Decision({
-  caseId, flag, reassessment, kindOptions, onDecided, inline = false,
+  caseId, flag, reassessment, kindOptions, onDecided, sticky,
 }: {
   caseId: string
   flag: FlagRow
   reassessment?: Reassessment
   kindOptions: DocumentKindOption[]
-  onDecided: () => void
-  /** In a page the panel does not scroll on its own, so a sticky bar would
-   *  follow the whole document and sit over whatever is beneath it. */
-  inline?: boolean
+  onDecided: (what?: string) => void
+  /** Stuck to the foot of whatever the panel scrolls in - the drawer, the
+   *  inbox's detail column, or the window - for as long as it is in view. */
+  sticky: boolean
 }) {
   const [busy, setBusy] = useState<AuditorDecisionKind | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -425,7 +438,7 @@ function Decision({
             ? 'Confirmed by the auditor from the issue detail, with no further reason recorded.'
             : 'The explanation was accepted by the auditor, with no further reason recorded.'),
       )
-      onDecided()
+      onDecided(decision === 'CONFIRM_FINDING' ? 'Confirmed as a finding' : 'Recorded as not a finding')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The decision was not recorded.')
     } finally {
@@ -433,9 +446,13 @@ function Decision({
     }
   }
 
+  // Stuck one pixel past the edge it sticks to: a scroll area that lands on a
+  // half pixel otherwise shows a hairline of the lines scrolling beneath it.
   return (
     <div
-      className={`border-t border-slate-200 bg-white px-6 py-4 ${inline ? '' : 'sticky bottom-0'}`}
+      className={`border-t border-slate-200 bg-white px-6 py-4 ${
+        sticky ? 'sticky -bottom-px z-10 shadow-[0_-6px_16px_-12px_rgba(14,36,71,0.35)]' : ''
+      }`}
     >
       {error ? (
         <p className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -533,7 +550,14 @@ function Decision({
           suggestedDocumentKind={reassessment?.recommendedDocumentKind ?? null}
           rationale={rationale}
           onCancel={() => setAsking(null)}
-          onAsked={(result) => { setAsked(result); setAsking(null); onDecided() }}
+          onAsked={(result) => {
+            setAsked(result)
+            setAsking(null)
+            onDecided(
+              `Added to ${result.requestNumber}. ${count(result.pendingItems)} item(s) waiting to go out - ` +
+              'nothing is sent until you finish the review',
+            )
+          }}
           onError={setError}
         />
       ) : null}

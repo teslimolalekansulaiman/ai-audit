@@ -544,3 +544,57 @@ class TestWhatElseIsWaiting:
         body = src.read_text(encoding="utf-8")
         assert "const finishing = useMemo(" in body
         assert "const FinishTheReview = useCallback" not in body
+
+
+class TestTheDecisionTravelsWithTheIssue:
+    """The inbox counts what is left the way the review counts it.
+
+    The Investigation inbox lists the issues as to decide, asked, and decided,
+    and the bar above it counts the same issues from the decision recorded on
+    each. Two decisions leave an issue's outcome where the engine put it - an
+    ask, and keeping it under review - and the review counts the first as
+    decided and the second as not. Read off the outcome and who decided, the two
+    looked the same, and the list said three were left while the bar named five.
+    So the reassessment carries the decision itself.
+    """
+
+    async def test_each_reassessment_carries_the_decision_recorded_on_it(self, client, investigated):
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        kept, confirmed = flags[0], flags[1]
+        for flag, decision in ((kept, "KEEP_UNDER_REVIEW"), (confirmed, "CONFIRM_FINDING")):
+            response = await client.post(
+                f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/decision",
+                json={"decision": decision, "rationale": "Read and recorded."},
+            )
+            assert response.status_code == 201, response.text
+
+        view = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()
+        decisions = {item["flag_id"]: item["decision"] for item in view["reassessments"]}
+
+        assert decisions[kept["flag_id"]] == "KEEP_UNDER_REVIEW"
+        assert decisions[confirmed["flag_id"]] == "CONFIRM_FINDING"
+        # Nothing recorded is said as nothing, not as a decision nobody made.
+        assert all(
+            value is None
+            for flag_id, value in decisions.items()
+            if flag_id not in {kept["flag_id"], confirmed["flag_id"]}
+        )
+
+    async def test_an_issue_kept_under_review_is_still_one_the_review_waits_on(self, client, investigated):
+        """The property the screen relies on: the decision it reads is the one
+        the review counts from, and keeping an issue under review leaves it
+        undecided there."""
+        flag = await _first_flag(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/decision",
+            json={"decision": "KEEP_UNDER_REVIEW", "rationale": "Not yet."},
+        )
+        assert response.status_code == 201, response.text
+
+        status = (await client.get(f"/api/cases/{investigated}/investigation/review-status")).json()
+        view = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()
+        reassessment = next(item for item in view["reassessments"] if item["flag_id"] == flag["flag_id"])
+
+        assert reassessment["decision"] == "KEEP_UNDER_REVIEW"
+        assert reassessment["decided_by"], "the decision is recorded against a person"
+        assert flag["flag_id"] in {item["flag_id"] for item in status["undecided"]}

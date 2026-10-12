@@ -6,7 +6,7 @@ import type {
   InvestigatorReport, ProposedAsk,
 } from '../../investigation/types'
 import { AskTaxpayer } from './AskTaxpayer'
-import { Chip, EmptyState, Notice, Panel } from './primitives'
+import { Chip, EmptyState, Notice } from './primitives'
 
 /**
  * What no check looks for, and what has been done about each.
@@ -40,6 +40,12 @@ import { Chip, EmptyState, Notice, Panel } from './primitives'
  * **The words a reading came from.** Every Evidence Reviewer observation is
  * shown with its quotation and the row it was read in, so an auditor can go and
  * check rather than take it.
+ *
+ * The pieces live here and the list does not. The Investigation inbox draws the
+ * list - one row per observation, with the chips - and opens one at a time
+ * beside it with the header, the detail and the decision below. The case as a
+ * whole, the badge legend and the composer for raising one are the inbox's to
+ * place, and every word they say is still said here.
  */
 
 const STATE_TONE: Record<HypothesisState, string> = {
@@ -134,6 +140,16 @@ function nothingHere(view: InvestigationView): string {
 }
 
 
+/** The list with nothing in it, said as which of the three empties it is. */
+export function ObservationsEmpty({ view }: { view: InvestigationView }) {
+  return (
+    <EmptyState
+      title={view.readBeyondTheChecks ? 'Nothing outside the checks' : 'Nothing has been read yet'}
+      message={view.unavailableReason ?? nothingHere(view)}
+    />
+  )
+}
+
 function provenance(origin: string, measured: boolean): string {
   if (measured) return 'Computed. This question stands up with no model configured.'
   if (MODEL_READ.includes(origin)) {
@@ -221,26 +237,100 @@ function Challenge({ content }: { content: Record<string, unknown> }) {
   )
 }
 
-export function QuestionsPanel({
+/**
+ * The chips an observation carries: where it stands, what raised it, and the
+ * three things that grade it.
+ *
+ * One component for the row and for the header above an open observation, so
+ * the list and the detail can never disagree about what kind of thing it is.
+ * `compact` keeps the two that say what to do next - where it stands and what
+ * raised it - for a row that has room for little else.
+ */
+export function QuestionChips({ hypothesis, compact = false }: { hypothesis: Hypothesis; compact?: boolean }) {
+  // A span, not a div: the inbox list draws these inside the row's button.
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <Chip label={STATE_LABEL[hypothesis.state]} tone={STATE_TONE[hypothesis.state]} />
+      <Chip
+        label={ORIGIN_LABEL[hypothesis.origin] ?? humanise(hypothesis.origin)}
+        tone={ORIGIN_TONE[hypothesis.origin] ?? 'bg-slate-100 text-slate-700 ring-slate-300'}
+        title={provenance(hypothesis.origin, hypothesis.measured)}
+      />
+      {!compact && hypothesis.investigated?.natureLabel ? (
+        <Chip
+          label={hypothesis.investigated.natureLabel}
+          tone="bg-white text-violet-800 ring-violet-300"
+        />
+      ) : null}
+      {!compact && hypothesis.priority ? (
+        <Chip
+          label={humanise(hypothesis.priority)}
+          tone={PRIORITY_STYLES[hypothesis.priority]}
+          title={hypothesis.priorityReason}
+        />
+      ) : null}
+      {!compact && hypothesis.evidenceGrade ? (
+        <Chip
+          label={humanise(hypothesis.evidenceGrade)}
+          tone="bg-slate-50 text-slate-600 ring-slate-200"
+          title={hypothesis.gradeReason}
+        />
+      ) : null}
+    </span>
+  )
+}
+
+/**
+ * What an observation is, above everything said about it.
+ *
+ * The closed half of what used to be a row that opened in place. Shown above
+ * `QuestionDetail` wherever one observation is open on its own, because the
+ * detail starts from the reasoning and assumes the statement and the chips
+ * are already on screen - lose this and an open observation begins mid-thought.
+ */
+export function QuestionHeader({ hypothesis }: { hypothesis: Hypothesis }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <QuestionChips hypothesis={hypothesis} />
+        <p className="mt-1.5 text-sm text-slate-900">
+          {hypothesis.statement || hypothesis.signalStatement}
+        </p>
+        {hypothesis.statement ? (
+          <p className="mt-0.5 text-xs text-slate-500">
+            Raised from: {hypothesis.signalStatement}
+          </p>
+        ) : null}
+      </div>
+      {hypothesis.amountAtStake ? (
+        <span className="font-mono text-sm tabular-nums text-slate-700">
+          SAR {sar(hypothesis.amountAtStake)}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Something the auditor noticed, opened as an observation of its own.
+ *
+ * It needs no rule behind it and claims none: it is listed as raised by them,
+ * and the badge says so, because that is the whole of its standing.
+ */
+export function RaiseObservation({
   caseId,
   round,
-  view,
-  kindOptions = [],
-  onRefresh,
+  onRaised,
+  onCancel,
 }: {
   caseId: string
   round: number | null
-  view: InvestigationView
-  //: For the picker behind "ask for a document". Passed down rather than
-  //  fetched: the workspace already holds this fixed list.
-  kindOptions?: DocumentKindOption[]
-  onRefresh: () => void
+  onRaised: () => void
+  onCancel: () => void
 }) {
+  const [statement, setStatement] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [openId, setOpenId] = useState<string | null>(null)
-  const [raising, setRaising] = useState(false)
-  const [statement, setStatement] = useState('')
 
   async function raise() {
     if (!statement.trim()) return
@@ -249,8 +339,7 @@ export function QuestionsPanel({
     try {
       await investigationApi.raiseHypothesis(caseId, statement.trim(), [], round)
       setStatement('')
-      setRaising(false)
-      onRefresh()
+      onRaised()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The question could not be opened.')
     } finally {
@@ -258,200 +347,38 @@ export function QuestionsPanel({
     }
   }
 
-  const open = view.hypotheses.filter(
-    (item) => item.state !== 'CONFIRMED' && item.state !== 'DISMISSED',
-  )
-  const settled = view.hypotheses.filter(
-    (item) => item.state === 'CONFIRMED' || item.state === 'DISMISSED',
-  )
-
   return (
-    <Panel
-      title="Extra observations"
-      subtitle={
-        view.hypotheses.length === 0
-          ? 'This list holds what no check looks for.'
-          : `Nothing checks for these - they come from reading the file, from the regulations, ` +
-            `or from you. An observation is a reason to look, not a finding. ` +
-            `${open.length} open, ${settled.length} settled.` +
-            (view.signalsOpen > 0
-              ? ` ${view.signalsOpen} more have no observation open yet.`
-              : '') +
-            (view.signalsImmaterial > 0
-              ? ` ${view.signalsImmaterial} fell below the SAR ` +
-                `${sar(view.materialityThreshold)} materiality threshold and are not listed.`
-              : '')
-      }
-      action={
+    <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+      <label className="block text-xs font-medium text-slate-700" htmlFor="raise-question">
+        What did you notice? It needs no rule behind it.
+      </label>
+      <textarea
+        id="raise-question"
+        value={statement}
+        onChange={(event) => setStatement(event.target.value)}
+        rows={2}
+        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        placeholder="The Riyadh branch stopped invoicing in March."
+      />
+      {error ? <p className="mt-1 text-xs text-rose-600">{error}</p> : null}
+      <div className="mt-2 flex justify-end gap-2">
         <button
           type="button"
-          onClick={() => setRaising((was) => !was)}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          onClick={() => { setStatement(''); onCancel() }}
+          className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
         >
-          Raise an observation
+          Cancel
         </button>
-      }
-    >
-      <div className="space-y-3 px-5 py-4">
-        {error ? <Notice tone="warn">{error}</Notice> : null}
-
-        {/* Where the reading says what it could not do - most often that no
-            model answered, or that the sweep had no premise to read against.
-            Carried on the round's own record rather than on a response, so it
-            survives the refresh that used to lose it. */}
-        {view.note ? <Notice tone="warn">{view.note}</Notice> : null}
-
-        {view.investigator ? (
-          <InvestigatorCard caseId={caseId} report={view.investigator} onAsked={onRefresh} />
-        ) : null}
-
-        {raising ? (
-          <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-            <label className="block text-xs font-medium text-slate-700" htmlFor="raise-question">
-              What did you notice? It needs no rule behind it.
-            </label>
-            <textarea
-              id="raise-question"
-              value={statement}
-              onChange={(event) => setStatement(event.target.value)}
-              rows={2}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="The Riyadh branch stopped invoicing in March."
-            />
-            <div className="mt-2 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => { setRaising(false); setStatement('') }}
-                className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={raise}
-                disabled={busy || !statement.trim()}
-                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-              >
-                Open it
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {view.hypotheses.length > 0 ? <BadgeLegend /> : null}
-
-        {view.hypotheses.length === 0 ? (
-          <EmptyState
-            title={
-              view.readBeyondTheChecks ? 'Nothing outside the checks' : 'Nothing has been read yet'
-            }
-            message={view.unavailableReason ?? nothingHere(view)}
-          />
-        ) : (
-          <ul className="space-y-2">
-            {view.hypotheses.map((item) => (
-              <QuestionRow
-                key={item.id}
-                caseId={caseId}
-                hypothesis={item}
-                kindOptions={kindOptions}
-                isOpen={item.id === openId}
-                onToggle={() => setOpenId(item.id === openId ? null : item.id)}
-                onDecided={onRefresh}
-                onRefresh={onRefresh}
-              />
-            ))}
-          </ul>
-        )}
-
-        <Notice>
-          An observation is a reason to look, not a finding. Most turn out to be nothing - that is
-          the normal result of asking. Only an auditor can confirm or dismiss one.
-        </Notice>
+        <button
+          type="button"
+          onClick={raise}
+          disabled={busy || !statement.trim()}
+          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+        >
+          Open it
+        </button>
       </div>
-    </Panel>
-  )
-}
-
-function QuestionRow({
-  caseId,
-  hypothesis,
-  kindOptions,
-  isOpen,
-  onToggle,
-  onDecided,
-  onRefresh,
-}: {
-  caseId: string
-  hypothesis: Hypothesis
-  kindOptions: DocumentKindOption[]
-  isOpen: boolean
-  onToggle: () => void
-  onDecided: () => void
-  onRefresh: () => void
-}) {
-  return (
-    <li className="rounded-lg border border-slate-200 bg-white">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex w-full flex-wrap items-start justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50"
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Chip label={STATE_LABEL[hypothesis.state]} tone={STATE_TONE[hypothesis.state]} />
-            <Chip
-              label={ORIGIN_LABEL[hypothesis.origin] ?? humanise(hypothesis.origin)}
-              tone={ORIGIN_TONE[hypothesis.origin] ?? 'bg-slate-100 text-slate-700 ring-slate-300'}
-              title={provenance(hypothesis.origin, hypothesis.measured)}
-            />
-            {hypothesis.investigated?.natureLabel ? (
-              <Chip
-                label={hypothesis.investigated.natureLabel}
-                tone="bg-white text-violet-800 ring-violet-300"
-              />
-            ) : null}
-            {hypothesis.priority ? (
-              <Chip
-                label={humanise(hypothesis.priority)}
-                tone={PRIORITY_STYLES[hypothesis.priority]}
-                title={hypothesis.priorityReason}
-              />
-            ) : null}
-            {hypothesis.evidenceGrade ? (
-              <Chip
-                label={humanise(hypothesis.evidenceGrade)}
-                tone="bg-slate-50 text-slate-600 ring-slate-200"
-                title={hypothesis.gradeReason}
-              />
-            ) : null}
-          </div>
-          <p className="mt-1.5 text-sm text-slate-900">
-            {hypothesis.statement || hypothesis.signalStatement}
-          </p>
-          {hypothesis.statement ? (
-            <p className="mt-0.5 text-xs text-slate-500">
-              Raised from: {hypothesis.signalStatement}
-            </p>
-          ) : null}
-        </div>
-        {hypothesis.amountAtStake ? (
-          <span className="font-mono text-sm tabular-nums text-slate-700">
-            SAR {sar(hypothesis.amountAtStake)}
-          </span>
-        ) : null}
-      </button>
-
-      {isOpen ? (
-        <QuestionDetail
-          caseId={caseId}
-          hypothesis={hypothesis}
-          kindOptions={kindOptions}
-          onDecided={onDecided}
-          onRefresh={onRefresh}
-        />
-      ) : null}
-    </li>
+    </div>
   )
 }
 
@@ -765,7 +692,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  * reading, or their own judgement - and a legend naming all seven origins
  * would be more precise and less useful.
  */
-function BadgeLegend() {
+export function BadgeLegend() {
   return (
     <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
       <p className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
@@ -867,7 +794,7 @@ const ASK_PRIORITY: Record<string, string> = {
  * take item by item. Nothing is sent from here - each request joins the
  * pending letter only when the auditor adds it.
  */
-function InvestigatorCard({
+export function InvestigatorCard({
   caseId,
   report,
   onAsked,

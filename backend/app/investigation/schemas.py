@@ -1848,6 +1848,12 @@ class ReassessmentOut(Model):
     outcome: IssueOutcome
     decided_by: str = ""
     settled_by_auditor: bool = False
+    #: The auditor's last decision on the issue, as recorded; null where there
+    #: is none. Served because the outcome alone cannot say whether an issue is
+    #: still to decide: an ask and "keep under review" both leave it where the
+    #: engine put it, and the review counts the first as decided and the second
+    #: as not. A screen listing what is left must count it the review's way.
+    decision: AuditorDecision | None = None
 
     #: Which of the auditor's four actions the engine would take, and why.
     #: Advice: every action stays available whatever this says, and a
