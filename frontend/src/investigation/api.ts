@@ -315,6 +315,13 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/relationships`)
   },
 
+  /** A confirmed relationship's gap, opened as a question in Investigation. */
+  raiseFromRelationship(caseId: string, probeId: string): Promise<{ id: string; state: string }> {
+    return request(`/cases/${caseId}/investigation/relationships/${probeId}/question`, {
+      method: 'POST',
+    })
+  },
+
   /** The auditor's own relationship, confirmed as it is written. */
   writeRelationship(
     caseId: string,

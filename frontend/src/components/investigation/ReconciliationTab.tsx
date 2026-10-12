@@ -51,7 +51,9 @@ type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
 const SHOW_NET_POSITION = false
 const SHOW_UNLOCKS = false
 
-export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
+export function ReconciliationTab({
+  caseId, round, view, onClassifyAccounts, onOpenQuestion, onQuestionRaised,
+}: {
   caseId: string
   round: number | null
   view: ReconciliationView
@@ -59,6 +61,10 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
    *  blocker on this screen an auditor clears themselves, so it is the one
    *  that gets a button rather than a sentence. */
   onClassifyAccounts?: () => void
+  /** Opens one Investigation question - the one a relationship's gap stands behind. */
+  onOpenQuestion?: (questionId: string) => void
+  /** Called once a relationship's gap is raised as a question, so the list reloads. */
+  onQuestionRaised?: () => void
 }) {
   const sides = view.sides ?? []
 
@@ -112,7 +118,11 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
           {/* What this case's documents should agree with that the catalogue
               could not have written in advance - proposed, and counted once
               the auditor confirms it. */}
-          <Relationships caseId={caseId} />
+          <Relationships
+            caseId={caseId}
+            onOpenQuestion={onOpenQuestion}
+            onQuestionRaised={onQuestionRaised}
+          />
 
           {/* 4 - What one more document would open, withdrawn.
 

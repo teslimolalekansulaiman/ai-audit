@@ -3300,6 +3300,39 @@ export interface Relationship {
   skippedReason: string
   /** "round N" where the round recorded it, "now" where it was measured for this view. */
   measuredIn: string
+  /**
+   * The comparison on the reconciliation screen measuring these same two
+   * figures, where one does. The gap is then that comparison's to ask about.
+   */
+  sameAs: RelationshipSameAs | null
+  /** The question in Investigation this gap stands behind, where one does. */
+  raised: RelationshipQuestion | null
+  /** What an ask about it is drafted from: both sides, their figures, the gap. */
+  askedAbout: string
+  /** The accounts it names, as the file names them. */
+  references: string[]
+  /** The documents the proposal said would settle it. */
+  settledBy: DocumentKindOption[]
+  /** Confirmed, leaving something, and measured by no comparison above. */
+  askable: boolean
+  /** As askable, once the case has run a round, and asked about nowhere in Investigation. */
+  raisable: boolean
+}
+
+export interface RelationshipSameAs {
+  kind: string
+  label: string
+  /** Which side of the reconciliation screen it is under. */
+  side: string
+  unexplained: string
+}
+
+export interface RelationshipQuestion {
+  id: string
+  statement: string
+  state: HypothesisState
+  /** 'raised' - filed under this relationship; 'figure' - the investigator's question stating its gap. */
+  how: 'raised' | 'figure'
 }
 
 export interface RelationshipVocabulary {
@@ -3312,6 +3345,8 @@ export interface RelationshipVocabulary {
 export interface RelationshipsView {
   relationships: Relationship[]
   vocabulary: RelationshipVocabulary
+  /** Whether a further round can run. A case runs two and no third. */
+  roundsLeft: boolean
 }
 
 /** A count of lines stating one value of a column, for a supplier. */

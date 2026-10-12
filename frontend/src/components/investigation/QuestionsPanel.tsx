@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { PRIORITY_STYLES, documentLabel, humanise, sar } from '../../investigation/display'
+import { STATE_LABEL, STATE_TONE } from '../../investigation/questionStates'
 import type {
   DocumentKindOption, Hypothesis, HypothesisState, Investigated, InvestigationView,
   InvestigatorReport, ProposedAsk,
@@ -41,26 +42,6 @@ import { Chip, EmptyState, Notice, Panel } from './primitives'
  * shown with its quotation and the row it was read in, so an auditor can go and
  * check rather than take it.
  */
-
-const STATE_TONE: Record<HypothesisState, string> = {
-  PROPOSED: 'bg-slate-100 text-slate-600 ring-slate-200',
-  TESTING: 'bg-sky-50 text-sky-700 ring-sky-200',
-  SUPPORTED: 'bg-amber-50 text-amber-800 ring-amber-200',
-  REFUTED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  UNRESOLVED: 'bg-violet-50 text-violet-700 ring-violet-200',
-  CONFIRMED: 'bg-rose-50 text-rose-700 ring-rose-200',
-  DISMISSED: 'bg-slate-100 text-slate-500 ring-slate-200',
-}
-
-const STATE_LABEL: Record<HypothesisState, string> = {
-  PROPOSED: 'Not yet worked',
-  TESTING: 'Being tested',
-  SUPPORTED: 'Test held',
-  REFUTED: 'Test contradicted it',
-  UNRESOLVED: 'Nothing could test it',
-  CONFIRMED: 'Confirmed by the auditor',
-  DISMISSED: 'Dismissed by the auditor',
-}
 
 const ORIGIN_LABEL: Record<string, string> = {
   DETERMINISTIC_EXCEPTION: 'Rule',
@@ -227,6 +208,7 @@ export function QuestionsPanel({
   view,
   kindOptions = [],
   onRefresh,
+  focusId = null,
 }: {
   caseId: string
   round: number | null
@@ -235,10 +217,29 @@ export function QuestionsPanel({
   //  fetched: the workspace already holds this fixed list.
   kindOptions?: DocumentKindOption[]
   onRefresh: () => void
+  /** A question to open and bring into view on arrival - the one a
+   *  relationship card pointed at. */
+  focusId?: string | null
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(focusId)
+
+  // Opened whenever another screen points at a question, adjusted while
+  // rendering rather than after it, so the row never paints closed first.
+  const [pointedAt, setPointedAt] = useState<string | null>(focusId)
+  if (focusId !== pointedAt) {
+    setPointedAt(focusId)
+    if (focusId) setOpenId(focusId)
+  }
+
+  // And brought into view once the list holds it: a question raised a moment
+  // ago arrives with the reload that follows.
+  const held = focusId !== null && view.hypotheses.some((item) => item.id === focusId)
+  useEffect(() => {
+    if (!focusId || !held) return
+    document.getElementById(`question-${focusId}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [focusId, held])
   const [raising, setRaising] = useState(false)
   const [statement, setStatement] = useState('')
 
@@ -391,7 +392,7 @@ function QuestionRow({
   onRefresh: () => void
 }) {
   return (
-    <li className="rounded-lg border border-slate-200 bg-white">
+    <li id={`question-${hypothesis.id}`} className="scroll-mt-24 rounded-lg border border-slate-200 bg-white">
       <button
         type="button"
         onClick={onToggle}

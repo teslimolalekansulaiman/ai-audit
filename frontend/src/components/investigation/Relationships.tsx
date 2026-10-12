@@ -11,14 +11,23 @@
  *
  * Every figure is the probe engine's. An investigation that proposed a
  * relationship wrote the question and never the answer, and nothing here
- * raises an issue: a confirmed relationship is a measured question, and the
- * issue is yours to raise from it.
+ * raises an issue on its own: a confirmed relationship is a measured question,
+ * and the issue is yours to raise from it. So a confirmed one that leaves
+ * something offers the two things an auditor does with a gap - ask the
+ * taxpayer, and raise it as a question in Investigation, which is where a
+ * finding comes from - and says where Investigation already asks about it.
+ *
+ * Neither where the same two figures are a comparison above. That gap is the
+ * comparison's to ask about, and asked from both it would be two items in one
+ * letter about one difference.
  */
 
 import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
+import { STATE_LABEL } from '../../investigation/questionStates'
 import type { Relationship, RelationshipVocabulary, RelationshipsView } from '../../investigation/types'
+import { AskTaxpayer } from './AskTaxpayer'
 import { Chip, Notice } from './primitives'
 
 const ORIGINS: Record<string, string> = {
@@ -27,7 +36,15 @@ const ORIGINS: Record<string, string> = {
   CATALOGUE: 'From the catalogue',
 }
 
-export function Relationships({ caseId }: { caseId: string }) {
+export function Relationships({
+  caseId, onOpenQuestion, onQuestionRaised,
+}: {
+  caseId: string
+  /** Opens the Investigation question a relationship's gap stands behind. */
+  onOpenQuestion?: (questionId: string) => void
+  /** Called once a gap is raised as a question, so Investigation reloads. */
+  onQuestionRaised?: () => void
+}) {
   const [view, setView] = useState<RelationshipsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -53,6 +70,20 @@ export function Relationships({ caseId }: { caseId: string }) {
       await load()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'That did not save.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function raise(relationship: Relationship) {
+    setBusy(relationship.id)
+    setError(null)
+    try {
+      await investigationApi.raiseFromRelationship(caseId, relationship.id)
+      await load()
+      onQuestionRaised?.()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The question was not raised.')
     } finally {
       setBusy(null)
     }
@@ -159,11 +190,48 @@ export function Relationships({ caseId }: { caseId: string }) {
                 </p>
               ) : null}
 
+              {/* One gap, one place to ask about it. */}
+              {relationship.sameAs ? (
+                <Notice>
+                  These two figures are already compared as “{relationship.sameAs.label}”
+                  {relationship.sameAs.side ? ` under ${relationship.sameAs.side}` : ''}
+                  {relationship.sameAs.unexplained
+                    ? `, which leaves ${sar(relationship.sameAs.unexplained)}`
+                    : ''}
+                  . Ask about the gap from that comparison, so the taxpayer is asked once.
+                </Notice>
+              ) : null}
+
+              {relationship.raised ? (
+                <Notice>
+                  {relationship.raised.how === 'raised'
+                    ? 'Raised in Investigation: '
+                    : 'The investigation already asks about a gap of this figure: '}
+                  “{relationship.raised.statement}” - {STATE_LABEL[relationship.raised.state]}.
+                  {onOpenQuestion ? (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenQuestion(relationship.raised!.id)}
+                        className="font-medium text-brand-700 underline-offset-2 hover:underline"
+                      >
+                        Open it in Investigation
+                      </button>
+                    </>
+                  ) : null}
+                </Notice>
+              ) : null}
+
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] text-slate-400">
-                  {relationship.measuredIn === 'now'
-                    ? 'Measured now; the next round records it once confirmed.'
-                    : `Recorded in ${relationship.measuredIn}.`}
+                  {relationship.measuredIn !== 'now'
+                    ? `Recorded in ${relationship.measuredIn}.`
+                    : !view.roundsLeft
+                      ? 'Measured now, on the documents as they stand. This case has run both its rounds, so no round will record it.'
+                      : relationship.status === 'ACCEPTED'
+                        ? 'Measured now; the next round records it.'
+                        : 'Measured now; the next round records it once confirmed.'}
                 </span>
                 {relationship.status === 'PROPOSED' ? (
                   <button
@@ -175,6 +243,18 @@ export function Relationships({ caseId }: { caseId: string }) {
                     Confirm
                   </button>
                 ) : null}
+                {/* The route a gap takes towards a finding: a question first,
+                    worked and settled in Investigation like any other. */}
+                {relationship.raisable ? (
+                  <button
+                    type="button"
+                    disabled={busy === relationship.id}
+                    onClick={() => raise(relationship)}
+                    className="btn-secondary py-1.5 text-xs"
+                  >
+                    Raise it in Investigation
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   disabled={busy === relationship.id}
@@ -184,6 +264,21 @@ export function Relationships({ caseId }: { caseId: string }) {
                   Set aside
                 </button>
               </div>
+
+              {/* A confirmed gap is one the taxpayer may be able to explain. The
+                  ask opens drafted from both sides, their figures and what is
+                  left between them, and joins the case's one pending request. */}
+              {relationship.askable && relationship.askedAbout ? (
+                <div className="border-t border-slate-100 pt-3">
+                  <AskTaxpayer
+                    caseId={caseId}
+                    subject={relationship.askedAbout}
+                    references={relationship.references}
+                    settledBy={relationship.settledBy}
+                    compact
+                  />
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>
