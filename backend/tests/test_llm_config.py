@@ -36,6 +36,7 @@ class TestRoleResolution:
             llm_role_case_chat_model="humain-chat",
             llm_role_hypothesis_model="humain-proposer",
             llm_role_challenge_model="humain-sceptic",
+            llm_role_translation_model="humain-translator",
             llm_embedding_model="humain-embed",
         )
         assert {role: settings.resolve_model(role).model for role in ModelRole} == {
@@ -48,6 +49,7 @@ class TestRoleResolution:
             ModelRole.CASE_CHAT: "humain-chat",
             ModelRole.HYPOTHESIS: "humain-proposer",
             ModelRole.CHALLENGE: "humain-sceptic",
+            ModelRole.TRANSLATION: "humain-translator",
             ModelRole.EMBEDDING: "humain-embed",
         }
 
@@ -66,6 +68,7 @@ class TestRoleResolution:
             ModelRole.CASE_CHAT,
             ModelRole.HYPOTHESIS,
             ModelRole.CHALLENGE,
+            ModelRole.TRANSLATION,
             ModelRole.EMBEDDING,
         }
         assert named == set(ModelRole), "a role was added; give it a variable above"
