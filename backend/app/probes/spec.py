@@ -18,10 +18,11 @@ re-execute it later, with or without a model reachable.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
+from typing import Any
 
 from ..domain.documents import DocumentKind
 from ..investigation.enums import DatasetKind
@@ -371,6 +372,36 @@ def _decimal(value: object, what: str) -> Decimal:
         raise SpecError(f"{what} is not a number: {value!r}") from error
 
 
+def _object(value: object, what: str) -> Mapping[str, Any]:
+    """The part as an object, or a refusal saying what it should have been.
+
+    A spec is written by a model as often as by the catalogue, and a model
+    writes a condition as a sentence - "description mentions car" - or names a
+    document where a side is described. Indexed by key, that string raised a
+    TypeError nobody upstream expected, and one escaping the measuring look
+    ended a whole investigation. Refused here it is what every other unusable
+    spec already is: a reason the model is shown, with its own words quoted
+    back so it can find what to write again.
+    """
+    if not isinstance(value, Mapping):
+        raise SpecError(f"{what} must be an object, not {_quoted(value)}")
+    return value
+
+
+def _listed(value: object, what: str) -> tuple[Any, ...]:
+    """The part as a list - empty where it is absent - or a refusal."""
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)):
+        raise SpecError(f"{what} must be a list, not {_quoted(value)}")
+    return tuple(value)
+
+
+def _quoted(value: object) -> str:
+    shown = repr(value)
+    return shown if len(shown) <= 80 else f"{shown[:77]}..."
+
+
 @dataclass(frozen=True, slots=True)
 class Condition:
     """One filter over one column."""
@@ -420,6 +451,7 @@ class Condition:
 
     @classmethod
     def from_json(cls, data: dict) -> Condition:
+        data = _object(data, "A condition {field, op, value}")
         try:
             probe_field = ProbeField(data["field"])
             op = CompareOp(data["op"])
@@ -486,6 +518,7 @@ class Side:
 
     @classmethod
     def from_json(cls, data: dict) -> Side:
+        data = _object(data, "A comparison side {dataset, measure, where}")
         try:
             dataset = DatasetKind(data["dataset"])
             measure = ProbeField(data["measure"])
@@ -494,8 +527,10 @@ class Side:
         return cls(
             dataset=dataset,
             measure=measure,
-            where=tuple(Condition.from_json(entry) for entry in data.get("where", ())),
-            plus=tuple(cls.from_json(entry) for entry in data.get("plus", ())),
+            where=tuple(
+                Condition.from_json(entry) for entry in _listed(data.get("where"), "A side's 'where'")
+            ),
+            plus=tuple(cls.from_json(entry) for entry in _listed(data.get("plus"), "A side's 'plus'")),
         )
 
 
@@ -553,6 +588,7 @@ class Threshold:
 
     @classmethod
     def from_json(cls, data: dict) -> Threshold:
+        data = _object(data, "The threshold {op, value}")
         try:
             return cls(op=ThresholdOp(data["op"]), value=_decimal(data["value"], "threshold"))
         except (KeyError, ValueError) as error:
@@ -750,13 +786,15 @@ class Probe:
         Every unknown name is refused rather than ignored: a spec that cannot be
         executed exactly as it was written is not a spec a round may re-run.
         """
+        data = _object(data, "A probe spec")
+        needed = _listed(data.get("needs"), "'needs'")
         try:
             dataset = DatasetKind(data["dataset"])
             shape = ProbeShape(data["shape"])
             origin = ProbeOrigin(data.get("origin", ProbeOrigin.CATALOGUE.value))
             measure = ProbeField(data["measure"]) if data.get("measure") else None
             group_by = ProbeField(data["group_by"]) if data.get("group_by") else None
-            needs = tuple(DocumentKind(kind) for kind in data.get("needs", ()))
+            needs = tuple(DocumentKind(kind) for kind in needed)
         except (KeyError, ValueError) as error:
             raise SpecError(f"Unusable probe spec: {error}") from error
 
@@ -766,16 +804,16 @@ class Probe:
             question=str(data.get("question", "")),
             dataset=dataset,
             shape=shape,
-            where=tuple(Condition.from_json(entry) for entry in data.get("where", ())),
+            where=tuple(Condition.from_json(entry) for entry in _listed(data.get("where"), "'where'")),
             measure=measure,
             group_by=group_by,
             threshold=Threshold.from_json(data["threshold"]) if data.get("threshold") else None,
             against=Side.from_json(data["against"]) if data.get("against") else None,
-            plus=tuple(Side.from_json(entry) for entry in data.get("plus", ())),
+            plus=tuple(Side.from_json(entry) for entry in _listed(data.get("plus"), "'plus'")),
             needs=needs,
             rationale=str(data.get("rationale", "")),
             origin=origin,
-            metadata=dict(data.get("metadata", {})),
+            metadata=dict(_object(data.get("metadata") or {}, "metadata")),
         )
 
 
