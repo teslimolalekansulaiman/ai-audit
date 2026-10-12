@@ -374,3 +374,38 @@ class CaseDocument(Base):
     )
 
     case: Mapped[AuditCase] = relationship()
+
+
+class ModelProfileChoice(Base):
+    """Which set of models this deployment is answering on, and who said so.
+
+    Append-only: the latest row is the choice, and the ones before it are how it
+    got there. An UPDATE would make the current state cheap to read and the
+    history impossible to reconstruct, which is the wrong trade here - a finding
+    raised by a model served next to the platform is a different claim from the
+    same finding raised by a hosted one, and the only way to tell afterwards
+    which was running is to have written down when it changed.
+
+    Holds a name and nothing else. What the name means lives in the deployment's
+    own configuration, so this table can never be the place a model, an endpoint
+    or a credential is set from - a row that could do that would be a
+    configuration anything able to write to the database could change.
+
+    No row is a real state and not a missing one: it means the deployment's own
+    configuration, which is what a fresh database, a restored one and a new
+    environment all start from.
+    """
+
+    __tablename__ = "model_profile_choices"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+
+    #: A name the deployment's LLM_PROFILES offers. Not validated here: the
+    #: profiles a deployment offers change with the deployment, and a row that
+    #: named one it no longer offers is a fact about the past rather than a
+    #: broken constraint.
+    profile: Mapped[str] = mapped_column(String(128), nullable=False)
+    chosen_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    chosen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )

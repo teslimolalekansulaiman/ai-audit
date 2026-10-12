@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DBAPIError
 
+from . import model_profile
 from .config import get_settings
 from .routers import assessments, cases, checks, documents, investigation, llm, rag, reference, rules
 
@@ -96,6 +97,21 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     else:
         if drift:
             logger.error("SCHEMA OUT OF DATE. %s", drift)
+
+    # Which models this instance answers on, read once rather than on the path
+    # to every call. Failing here is not fatal for the same reason the check
+    # above is not: an instance that could not read the choice serves the
+    # models its own configuration names, which is a working deployment and
+    # not a silent wrong one - the log says which it is.
+    try:
+        from .db import SessionLocal
+
+        async with SessionLocal() as session:
+            chosen = await model_profile.load(session, force=True)
+    except Exception as cause:  # noqa: BLE001 - a read must not stop the app
+        logger.warning("Could not read which models to answer on: %s", cause)
+    else:
+        logger.info("Answering on %s.", chosen or "the models this deployment configures")
 
     yield
 

@@ -13,13 +13,20 @@ exists.
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import status as http_status
+from pydantic import BaseModel
 from sqlalchemy import Integer, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import model_profile
 from ..db import get_session
+from ..identity import Actor
 from ..llm import get_llm_service
+from ..llm.config import get_llm_settings
+from ..llm.errors import LLMConfigurationError
 from ..llm.reading import TRUNCATED
+from ..llm.roles import GENERATION_ROLES
 from ..models import LLMTraceRecord
 
 router = APIRouter(prefix="/llm", tags=["llm"])
@@ -46,6 +53,66 @@ EMBEDDING_ROLE = "EMBEDDING_MODEL"
 async def read_llm_config() -> dict[str, Any]:
     """Redacted snapshot of the active LLM configuration."""
     return get_llm_service().describe()
+
+
+class ProfileChoice(BaseModel):
+    #: The name of a profile this deployment offers, or null for the models its
+    #: own configuration names.
+    profile: str | None = None
+
+
+def _resolved(settings: Any) -> dict[str, str]:
+    """What each role would actually be served by. The point of the screen.
+
+    Reported by resolving rather than by repeating configuration, because the
+    two have already disagreed: a deployment named a model, the settings read
+    it, and a constant further down the resolution order served a different one
+    for weeks without anything being wrong enough to report.
+    """
+    return {role.value: settings.resolve_model(role).model for role in GENERATION_ROLES}
+
+
+@router.get("/profiles")
+async def read_profiles(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Which sets of models this deployment offers, and which is answering."""
+    settings = get_llm_settings()
+    chosen = await model_profile.load(session, force=True)
+    offered = settings.profiles()
+    return {
+        "chosen": chosen,
+        # Named by the deployment and never here: a provider's name written into
+        # the application would be the one thing the adapter layer exists to
+        # keep out of it.
+        "offered": [
+            {"name": name, "resolves": _resolved(settings.with_profile(name))} for name in sorted(offered)
+        ],
+        "configured": _resolved(settings),
+        "serving": _resolved(model_profile.settings_now(settings)),
+    }
+
+
+@router.put("/profile")
+async def choose_profile(
+    choice: ProfileChoice,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Switches the models this deployment answers on.
+
+    Recorded with who asked for it. Not refused while a round is running - the
+    round holds the service it was built with, so it finishes on the models it
+    started on, and the next one picks this up.
+    """
+    try:
+        await model_profile.choose(session, choice.profile, by=actor)
+    except LLMConfigurationError as refusal:
+        # A name this deployment does not offer: the screen's, not the
+        # platform's, so it is answered rather than raised. The message names
+        # what is on offer, which is what a profile renamed under a running
+        # deployment needs said.
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(refusal)) from refusal
+    settings = get_llm_settings()
+    return {"chosen": choice.profile, "serving": _resolved(model_profile.settings_now(settings))}
 
 
 def investigation_availability(*, live: bool, blocked: str | None, declared_json: bool) -> dict[str, Any]:

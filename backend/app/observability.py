@@ -10,6 +10,7 @@ import uuid
 from contextvars import ContextVar
 from datetime import datetime
 
+from . import model_profile
 from .db import SessionLocal
 from .llm import LLMService, LLMTrace, LoggingTraceSink, TraceSink
 from .models import LLMTraceRecord
@@ -125,6 +126,17 @@ class DatabaseTraceSink:
 
 
 def build_traced_llm_service() -> tuple[LLMService, DatabaseTraceSink]:
-    """An LLMService for one request, tracing to both the log and the database."""
+    """An LLMService for one request, tracing to both the log and the database.
+
+    Built on whichever set of models the deployment is currently answering on.
+    Read from a cache rather than the database, because this is called on the
+    path to every model call; see app.model_profile for what that costs.
+    """
     sink = DatabaseTraceSink()
-    return LLMService(trace_sink=CompositeTraceSink(LoggingTraceSink(), sink)), sink
+    return (
+        LLMService(
+            settings=model_profile.settings_now(),
+            trace_sink=CompositeTraceSink(LoggingTraceSink(), sink),
+        ),
+        sink,
+    )
