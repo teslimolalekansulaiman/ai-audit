@@ -103,6 +103,13 @@ export function ModelsPage() {
     return <StateNotice tone="loading" title="Reading which models are answering" message="One moment." />
   }
 
+  // The deployment's own models, under whatever name it gave them. Where it
+  // named them, this screen's generic row for the same thing is dropped: two
+  // rows that resolve identically and do the same thing on click is a choice
+  // nobody can read, and the named one is better - it is what was asked for,
+  // and the wording belongs to the deployment rather than to this file.
+  const named = state.offered.some((profile) => profile.isTheConfiguredOne)
+
   const options: Array<{
     key: string
     name: string | null
@@ -110,13 +117,17 @@ export function ModelsPage() {
     resolves: Record<string, string>
     embedsWith: string
   }> = [
-    {
-      key: CONFIGURED,
-      name: null,
-      label: 'As this deployment is configured',
-      resolves: state.configured,
-      embedsWith: '',
-    },
+    ...(named
+      ? []
+      : [
+          {
+            key: CONFIGURED,
+            name: null,
+            label: 'As this deployment is configured',
+            resolves: state.configured,
+            embedsWith: '',
+          },
+        ]),
     ...state.offered.map((profile: ModelProfile) => ({
       key: profile.name,
       name: profile.name,

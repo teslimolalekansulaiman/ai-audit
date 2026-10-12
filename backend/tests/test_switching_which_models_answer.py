@@ -171,6 +171,24 @@ class TestTheEndpoints:
         assert body["serving"]
         assert ModelRole.AUDIT_REASONING.value in body["serving"]
 
+    async def test_a_profile_that_sets_nothing_says_it_is_the_configured_one(self, client):
+        """So the screen can drop its own row for the same thing. Two rows that
+        resolve identically and behave identically is a choice nobody can read,
+        and that is what it showed."""
+        body = (await client.get("/api/llm/profiles")).json()
+
+        for entry in body["offered"]:
+            assert "is_the_configured_one" in entry
+            if entry["name"] == "Hosted":
+                assert entry["is_the_configured_one"] is True
+
+    async def test_a_profile_that_moves_the_models_is_not(self, client):
+        body = (await client.get("/api/llm/profiles")).json()
+
+        for entry in body["offered"]:
+            if entry["name"] == LOCAL:
+                assert entry["is_the_configured_one"] is False
+
     async def test_a_name_nothing_offers_is_refused(self, client):
         response = await client.put("/api/llm/profile", json={"profile": "not on offer"})
 

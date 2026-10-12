@@ -1334,6 +1334,12 @@ export interface ModelProfile {
   resolves: Record<string, string>
   /** The model this profile would produce and search vectors with. */
   embedsWith: string
+  /**
+   * A profile that sets nothing, which is how the models a deployment is
+   * configured for get a name of its choosing. Where one exists the screen
+   * drops its own generic row, rather than offering the same thing twice.
+   */
+  isTheConfiguredOne: boolean
 }
 
 /** What retrieval is reading, and how much of the corpus it can reach. */
@@ -1364,7 +1370,12 @@ export interface ModelProfiles {
 
 interface WireProfiles {
   chosen: string | null
-  offered: Array<{ name: string; resolves: Record<string, string>; embeds_with: string }>
+  offered: Array<{
+    name: string
+    resolves: Record<string, string>
+    embeds_with: string
+    is_the_configured_one: boolean
+  }>
   configured: Record<string, string>
   serving: Record<string, string>
   retrieval: { model: string; embedded: number; chunks: number; complete: boolean; by_model: Record<string, number> }
@@ -1375,7 +1386,12 @@ export async function readModelProfiles(): Promise<ModelProfiles> {
   const wire = await request<WireProfiles>('/llm/profiles')
   return {
     chosen: wire.chosen,
-    offered: wire.offered.map((p) => ({ name: p.name, resolves: p.resolves, embedsWith: p.embeds_with })),
+    offered: wire.offered.map((p) => ({
+      name: p.name,
+      resolves: p.resolves,
+      embedsWith: p.embeds_with,
+      isTheConfiguredOne: p.is_the_configured_one,
+    })),
     configured: wire.configured,
     serving: wire.serving,
     retrieval: { ...wire.retrieval, byModel: wire.retrieval.by_model },

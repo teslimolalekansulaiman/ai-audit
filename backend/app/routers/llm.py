@@ -99,6 +99,13 @@ async def read_profiles(session: AsyncSession = Depends(get_session)) -> dict[st
                 "name": name,
                 "resolves": _resolved(settings.with_profile(name)),
                 "embeds_with": settings.with_profile(name).llm_embedding_model,
+                # True for a profile that sets nothing, which is how the models
+                # a deployment is configured for get a name of its choosing on
+                # the screen. Reported so the screen can drop its own generic
+                # row for the same thing rather than offering the choice twice
+                # under two names, which is what it did.
+                "is_the_configured_one": settings.with_profile(name).model_dump()
+                == settings.model_dump(),
             }
             for name in sorted(offered)
         ],
