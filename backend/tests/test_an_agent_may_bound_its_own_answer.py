@@ -162,6 +162,24 @@ class TestTheDraftHasItsOwnRole:
         assert ModelRole.EMBEDDING not in GENERATION_ROLES
 
 
+async def _widest(sweep, *, jobs: int) -> int:
+    """The most jobs the sweep ever had in flight at once."""
+    import asyncio
+
+    running = 0
+    peak = 0
+
+    async def job() -> None:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+
+    await sweep._in_parallel([job() for _ in range(jobs)])
+    return peak
+
+
 class TestTheSweepsBoundIsStated:
     """The largest phase of a round, and the number that sets how long it takes.
 
@@ -185,15 +203,32 @@ class TestTheSweepsBoundIsStated:
             "if one is safe at this width so is the other"
         )
 
-    def test_each_stage_takes_its_own_gate(self):
+    async def test_a_stage_runs_as_wide_as_the_number_says(self):
         """Which is why raising this is the way to add concurrency, and running
         two stages at once is not: that would add the same width while putting
-        two writers on one session."""
-        import inspect
+        two writers on one session.
 
+        Measured rather than read off the signature. It used to assert the
+        default was written there, which stopped being true when a deployment
+        gained a say in how many its endpoint will take - the default moved
+        into the body and the width did not change. What matters is the width,
+        so the width is what this counts.
+        """
         from app.ai import sweep
 
-        assert "limit: int = CONCURRENCY" in inspect.getsource(sweep._in_parallel)
+        assert await _widest(sweep, jobs=sweep.CONCURRENCY * 2) == sweep.CONCURRENCY
+
+    async def test_a_narrower_endpoint_lowers_it(self, monkeypatch):
+        """The models served beside the application answer one at a time, and
+        twelve sent there queue rather than fail."""
+        from app.ai import sweep
+        from app.llm.config import LLMSettings
+
+        monkeypatch.setattr(
+            sweep, "get_llm_settings", lambda: LLMSettings(llm_target="echo", llm_max_concurrency=1)
+        )
+
+        assert await _widest(sweep, jobs=6) == 1
 
 
 class TestOnlyTheClassifierMoved:
