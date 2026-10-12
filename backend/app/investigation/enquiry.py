@@ -57,7 +57,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from ..ai.agents import AnalyticalEnquiryAgent
-from ..ai.parsing import parse_object
+from ..ai.parsing import clip, parse_object
 from ..domain.accounts import ROLES
 from ..domain.vat_return import VAT_BOXES
 from ..llm import LLMService
@@ -512,7 +512,7 @@ def _clean(value: object) -> str:
     right kind of blunt: nothing downstream needs a number from here, so
     removing every one costs nothing and closes the hole completely.
     """
-    text = " ".join(str(value or "").split())[:_LIMIT]
+    text = clip(value, _LIMIT)
     return _NUMBERS.sub("a stated amount", text).strip()
 
 

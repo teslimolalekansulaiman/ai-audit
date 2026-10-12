@@ -20,7 +20,7 @@
  * a blank cannot tell them apart.
  */
 
-import { MOST_LINES, count, figureLabel, groupDigits, sar, units } from '../../investigation/display'
+import { MOST_LINES, count, direction, figureLabel, groupDigits, sar, units } from '../../investigation/display'
 import type { ExceptionLine, LineField, RuleExceptionRow } from '../../investigation/types'
 
 /** A field as read, or as the file wrote it where it did not read. */
@@ -61,15 +61,19 @@ const ROW_KEYS = new Set(['row', 'row_number'])
  */
 function figures(row: RuleExceptionRow, lines: ExceptionLine[]): [string, string][] {
   const named = lines.length > 0 ? new Set(lines.flatMap((line) => [...identityValues(line)])) : null
-  return Object.entries(row.computed ?? {})
+  const computed = row.computed ?? {}
+  return Object.entries(computed)
     .filter(([key, value]) => {
       if (value === undefined || value === null || String(value) === '') return false
+      // A code a check keeps beside its label - for a letter to quote - is
+      // read as the label: "A50_LIMB_UNPLACED" is the engine's word for it.
+      if (computed[`${key}_label`]) return false
       if (named === null) return true
       // The row numbers a group check lists are on the lines themselves.
       if (key === 'rows' && lines.length > 1) return false
       return !ROW_KEYS.has(key) && !named.has(String(value).trim())
     })
-    .map(([key, value]) => [key, String(value)])
+    .map(([key, value]): [string, string] => [key.endsWith('_label') && key.slice(0, -6) in computed ? key.slice(0, -6) : key, String(value)])
 }
 
 /**
@@ -91,7 +95,7 @@ function Field({ field, quiet = false }: { field: LineField; quiet?: boolean }) 
       <span
         title={shown.written ? WRITTEN_TITLE : undefined}
         className={shown.written ? 'text-gold-ink' : quiet ? 'text-ink-soft' : 'text-ink'}
-        dir="auto"
+        dir={direction(shown.text)}
       >
         {shown.text}
       </span>
@@ -173,7 +177,7 @@ function Line({ row, showSource }: { row: RuleExceptionRow; showSource: boolean 
           {measured.map(([key, value]) => (
             <div key={key} className={value.length > 36 ? 'col-span-full' : 'min-w-0'}>
               <dt className="text-[10px] tracking-wide text-ink-muted uppercase">{figureLabel(key)}</dt>
-              <dd className="font-mono text-xs break-words text-ink tabular-nums" dir="auto">
+              <dd className="font-mono text-xs break-words text-ink tabular-nums" dir={direction(value)}>
                 {groupDigits(value)}
               </dd>
             </div>

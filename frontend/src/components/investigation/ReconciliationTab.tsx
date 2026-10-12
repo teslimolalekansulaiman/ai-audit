@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { humanise, sar } from '../../investigation/display'
+import { humanise, sar, sidesOf } from '../../investigation/display'
 import type {
   Breakdown, HeldCause, LineComparison, MatchState, OverlapPurchase, Provisional,
   ReconPosition, Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
@@ -675,16 +675,20 @@ function Level({ caseId, round, entry }: {
   // as a result.
   if (entry.unexplained === null) return <Undrawn entry={entry} />
 
+  // Headed by the documents where the pair is not a declaration and a
+  // reconstruction: a trial balance figure headed "Declared" called the books
+  // a declaration.
+  const [first, second] = sidesOf(entry)
   const steps: { name: FigureName; label: string; value: string | null; source: string }[] = [
     {
       name: 'declared',
-      label: overlap ? 'As filed' : 'Declared',
+      label: overlap ? 'As filed' : first,
       value: entry.declared,
       source: entry.declaredSource,
     },
     {
       name: 'reconstructed',
-      label: overlap ? 'Each purchase once' : 'Reconstructed',
+      label: overlap ? 'Each purchase once' : second,
       value: entry.reconstructed,
       source: entry.reconstructedSource,
     },

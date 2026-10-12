@@ -30,7 +30,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { sar } from '../../investigation/display'
+import { direction, sar } from '../../investigation/display'
 import type { CounterpartiesView, TracedCounterparty } from '../../investigation/types'
 import { Chip, Notice } from './primitives'
 
@@ -50,7 +50,6 @@ const STATES: Record<string, { label: string; tone: string }> = {
   },
 }
 
-const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 
 export function CounterpartyIdentity({ caseId }: { caseId: string }) {
   const [view, setView] = useState<CounterpartiesView | null>(null)
@@ -95,7 +94,7 @@ function Party({ party }: { party: TracedCounterparty }) {
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
               className="text-sm font-medium text-slate-900"
-              dir={RTL.test(party.name) ? 'rtl' : 'ltr'}
+              dir={direction(party.name)}
             >
               {party.name || 'Receipts whose narrative names no counterparty'}
             </span>
@@ -151,7 +150,7 @@ function Party({ party }: { party: TracedCounterparty }) {
                 </td>
                 <td
                   className="max-w-[24rem] px-2 py-1.5 align-top"
-                  dir={RTL.test(receipt.described) ? 'rtl' : 'ltr'}
+                  dir={direction(receipt.described)}
                 >
                   {receipt.described || '-'}
                 </td>

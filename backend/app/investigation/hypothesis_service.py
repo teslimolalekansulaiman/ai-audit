@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -57,6 +57,7 @@ from .hypothesis import Move, advance
 from .models import (
     AgentRun,
     AuditFlag,
+    CaseProbe,
     EvidenceObservation,
     Finding,
     Hypothesis,
@@ -65,6 +66,7 @@ from .models import (
     InvestigationRound,
 )
 from .orchestrator import build_rule_context
+from .ref_names import readable
 from .signals import Signal, Signals, cause_for_key, collect, raised_by_auditor
 
 
@@ -290,9 +292,16 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
         .first()
     )
 
+    probes = await probe_titles(session, case_id)
     return S.InvestigationView(
         hypotheses=[
-            _out(record, observations.get(record.id, []), list(record.assessments), folded.get(record.id))
+            _out(
+                record,
+                observations.get(record.id, []),
+                list(record.assessments),
+                folded.get(record.id),
+                probes,
+            )
             for record in _worst_first(records)
         ],
         counts=counts,
@@ -302,7 +311,7 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
         unavailable_reason=unavailable,
         read_beyond_the_checks=read is not None,
         note=str((read.detail or {}).get("note", "")) if read is not None else "",
-        investigator=await _investigator(session, case_id),
+        investigator=await _investigator(session, case_id, probes),
     )
 
 
@@ -320,8 +329,15 @@ def _investigated(record: Hypothesis, folded: dict | None = None) -> S.Investiga
         return None
 
 
-async def _investigator(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigatorReportOut | None:
-    """The latest report the investigator made on this case, whatever it said."""
+async def _investigator(
+    session: AsyncSession, case_id: uuid.UUID, probes: Mapping[str, str] | None = None
+) -> S.InvestigatorReportOut | None:
+    """The latest report the investigator made on this case, whatever it said.
+
+    Its prose is served with the platform's keys put back as names, the
+    requests above all: what the auditor adds from here is what the taxpayer
+    reads, and "amount_excl_vat 1,347,826.09" is the database talking.
+    """
     from ..ai.case_investigator import AGENT
 
     run = (
@@ -338,18 +354,42 @@ async def _investigator(session: AsyncSession, case_id: uuid.UUID) -> S.Investig
     )
     if run is None:
         return None
+    return report_out(run, probes)
+
+
+def report_out(run: AgentRun, probes: Mapping[str, str] | None = None) -> S.InvestigatorReportOut:
+    """One investigator run's report as the panel shows it."""
     report = run.report or {}
+
+    def named(text: str) -> str:
+        return readable(text, probes)
+
+    context = [_framing(item) for item in report.get("context") or []]
+    for fact in context:
+        fact.fact = named(fact.fact)
+        for evidence in fact.evidence:
+            evidence.shows = named(evidence.shows)
+    relationships = [
+        S.ProposedRelationshipOut.model_validate(item)
+        for item in report.get("relationships") or []
+        if isinstance(item, dict)
+    ]
+    for relationship in relationships:
+        relationship.title, relationship.question, relationship.why = (
+            named(relationship.title),
+            named(relationship.question),
+            named(relationship.why),
+        )
+    requests = [S.ProposedAskOut.model_validate(item) for item in report.get("requests") or []]
+    for request in requests:
+        request.ask, request.why = named(request.ask), named(request.why)
     return S.InvestigatorReportOut(
         round_number=run.round_number,
         status=run.status.value,
-        summary=str(report.get("summary") or ""),
-        context=[_framing(item) for item in report.get("context") or []],
-        relationships=[
-            S.ProposedRelationshipOut.model_validate(item)
-            for item in report.get("relationships") or []
-            if isinstance(item, dict)
-        ],
-        requests=[S.ProposedAskOut.model_validate(item) for item in report.get("requests") or []],
+        summary=named(str(report.get("summary") or "")),
+        context=context,
+        relationships=relationships,
+        requests=requests,
         hypotheses=len(report.get("hypotheses") or []),
         looks=int(report.get("looks") or 0),
         declined=str(report.get("declined") or ""),
@@ -400,6 +440,7 @@ def _out(
     observations: list[EvidenceObservation],
     assessments: list[HypothesisAssessment] | None = None,
     investigated: dict | None = None,
+    probes: Mapping[str, str] | None = None,
 ) -> S.HypothesisOut:
     """The hypothesis as the panel sees it.
 
@@ -408,7 +449,15 @@ def _out(
     request has committed asks the async session for IO from a context that
     cannot do it - which surfaces as a greenlet error rather than as anything
     resembling the missing data it actually is.
+
+    What a model wrote is served with the platform's own keys put back as names
+    - see :mod:`app.investigation.ref_names` - and stored as it was written.
+    ``probes`` names the case's measurements; without it they stay as cited.
     """
+
+    def named(text: str) -> str:
+        return readable(text, probes)
+
     return S.HypothesisOut(
         id=record.id,
         origin=record.origin,
@@ -419,10 +468,10 @@ def _out(
         investigated=_investigated(record, investigated),
         flag_id=record.flag_id,
         opened_round=record.opened_round,
-        statement=record.statement,
-        prediction=record.prediction,
+        statement=named(record.statement),
+        prediction=named(record.prediction),
         state=record.state,
-        state_reason=record.state_reason,
+        state_reason=named(record.state_reason),
         evidence_grade=record.evidence_grade,
         grade_reason=record.grade_reason,
         would_settle_it=list(record.would_settle_it or []),
@@ -430,8 +479,8 @@ def _out(
         priority=record.priority,
         priority_reason=record.priority_reason,
         measured=record.origin in MEASURED_ORIGINS,
-        history=[_move(entry) for entry in (record.history or [])],
-        assessments=[S.AssessmentOut.model_validate(item) for item in (assessments or [])],
+        history=[_move(entry, probes) for entry in (record.history or [])],
+        assessments=[_assessment(item, probes) for item in (assessments or [])],
         observations=[S.EvidenceObservationOut.model_validate(item) for item in observations],
         created_by=record.created_by,
         created_at=record.created_at,
@@ -440,15 +489,41 @@ def _out(
     )
 
 
-def _move(entry: dict) -> S.HypothesisMove:
+def _move(entry: dict, probes: Mapping[str, str] | None = None) -> S.HypothesisMove:
     return S.HypothesisMove(
         at=str(entry.get("at") or ""),
         actor=str(entry.get("actor") or ""),
         from_state=str(entry.get("from") or ""),
         to_state=str(entry.get("to") or ""),
         applied=bool(entry.get("applied")),
-        reason=str(entry.get("reason") or ""),
+        reason=readable(str(entry.get("reason") or ""), probes),
     )
+
+
+#: What a specialist wrote that the panel shows as prose. Named rather than
+#: every string in the answer, because the answer also carries the tool call it
+#: made - and a machine field respelled for reading is a field no longer read.
+_PROSE = ("alternative_explanation", "exclusion_withheld", "unstated_assumptions")
+
+
+def _assessment(item: HypothesisAssessment, probes: Mapping[str, str] | None) -> S.AssessmentOut:
+    out = S.AssessmentOut.model_validate(item)
+    content = dict(out.content or {})
+    for key in _PROSE:
+        value = content.get(key)
+        if isinstance(value, str):
+            content[key] = readable(value, probes)
+        elif isinstance(value, list):
+            content[key] = [readable(entry, probes) if isinstance(entry, str) else entry for entry in value]
+    out.content = content
+    out.disposition = readable(out.disposition, probes)
+    return out
+
+
+async def probe_titles(session: AsyncSession, case_id: uuid.UUID) -> dict[str, str]:
+    """Each measurement the case holds, by the key a model cites it with."""
+    rows = await session.execute(select(CaseProbe.key, CaseProbe.title).where(CaseProbe.case_id == case_id))
+    return {key: title for key, title in rows.all() if key and title}
 
 
 async def _regulatory_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMService) -> None:

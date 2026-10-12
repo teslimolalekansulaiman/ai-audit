@@ -3,7 +3,7 @@ import { useModalDismiss } from '../../hooks/useModalDismiss'
 import { investigationApi } from '../../investigation/api'
 import {
   APPLICABILITY_LABELS, OUTCOME_LABELS, OUTCOME_STYLES, RULE_STATUS_STYLES,
-  SEVERITY_STYLES, count, humanise, sar,
+  SEVERITY_STYLES, count, humanise, sar, sidesOf,
 } from '../../investigation/display'
 import type {
   AskKind, AuditorDecisionKind, Citation, DocumentKindOption, FlagDetail, FlagRow, IssueAsk,
@@ -219,8 +219,8 @@ export function IssueDetailPanel({
 
                 {detail.reconciliation ? (
                   <dl className="mt-3 grid grid-cols-3 gap-3">
-                    <Stat label="Declared" value={sar(detail.reconciliation.declared)} />
-                    <Stat label="Reconstructed" value={sar(detail.reconciliation.reconstructed)} />
+                    <Stat label={sidesOf(detail.reconciliation)[0]} value={sar(detail.reconciliation.declared)} />
+                    <Stat label={sidesOf(detail.reconciliation)[1]} value={sar(detail.reconciliation.reconstructed)} />
                     <Stat label="Unexplained" value={sar(detail.reconciliation.unexplained)} emphasis />
                   </dl>
                 ) : null}

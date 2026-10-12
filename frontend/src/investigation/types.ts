@@ -779,6 +779,9 @@ export interface ReconGuidance {
   nextStep: string
   requestIfUnresolved: string
   legal: string[]
+  /** What the two figures are, where they are not a declaration and a
+      reconstruction - a trial balance is neither. Empty where they are. */
+  sides?: string[]
 }
 /** One line of a comparison's position: what one source contributed. */
 export interface ReconPositionRow {

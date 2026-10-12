@@ -66,7 +66,7 @@ from ..probes.spec import Probe, ProbeOrigin, ProbeShape, SpecError
 from . import prompts
 from .context import CaseContext
 from .guards import GuardReport, check_basis, check_numbers, check_regulation, renderings, scalars
-from .parsing import parse_object
+from .parsing import clip, parse_object
 from .tools import Capability as ToolCapability
 from .tools import ToolCall, ToolContext, invoke, tools_for
 
@@ -89,8 +89,14 @@ MAX_REQUESTS = 8
 MAX_RELATIONSHIPS = 4
 MAX_FACTS = 5
 
-#: Characters kept of one field of the report.
+#: Characters kept of one field of the report. A guard against a runaway
+#: answer rather than an editor, so it cuts where a sentence ends - see
+#: :func:`app.ai.parsing.clip`.
 _TEXT = 900
+#: The two fields that carry the report's reasoning - what may be going on,
+#: and the case summary - are its substance, and case 8's statement ran past
+#: the shorter cap by a sentence.
+_LONG = 2400
 
 #: Characters of one look's result put back into the conversation. A result is
 #: bounded by its tool already; this is the backstop for one that is not.
@@ -575,7 +581,7 @@ def _accept(
         objections = objections.merge(found)
         return found.clean
 
-    summary = _text(report.get("summary"))
+    summary = _text(report.get("summary"), _LONG)
     if holds(summary):
         accepted.summary = summary
     elif summary:
@@ -688,7 +694,7 @@ def _relationship(entry: Mapping[str, Any]) -> tuple[Relationship | None, str]:
     side that is not a sum is refused here, by name, rather than filed as a
     question that would answer nothing.
     """
-    title = _text(entry.get("title"))[:160]
+    title = _text(entry.get("title"), 160)
     if not title:
         return None, "a relationship had no title"
     spec = entry.get("spec")
@@ -727,8 +733,8 @@ def _cited(value: object, looks: Sequence[Look]) -> tuple[tuple[str, str], ...]:
 
 
 def _lead(entry: Mapping[str, Any], looks: Sequence[Look]) -> Lead | None:
-    title = _text(entry.get("title"))[:200]
-    statement = _text(entry.get("statement"))
+    title = _text(entry.get("title"), 200)
+    statement = _text(entry.get("statement"), _LONG)
     if not title or not statement:
         return None
     try:
@@ -815,8 +821,8 @@ _FIGURE = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
 
 # ------------------------------------------------------------------- helpers
-def _text(value: object) -> str:
-    return " ".join(str(value or "").split())[:_TEXT]
+def _text(value: object, limit: int = _TEXT) -> str:
+    return clip(value, limit)
 
 
 def _strings(value: object) -> list[str]:

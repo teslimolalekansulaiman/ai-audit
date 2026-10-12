@@ -19,7 +19,7 @@ from decimal import Decimal
 
 from app.investigation.enums import SignalOrigin
 from app.investigation.models import RegulatoryCandidate
-from app.investigation.regulatory_signals import to_signal
+from app.investigation.regulatory_signals import cite, to_signal
 
 
 def _candidate(**kw) -> RegulatoryCandidate:
@@ -145,4 +145,67 @@ class TestWhatTheStatementSays:
         assert to_signal(_candidate()).detail["lines"] == "row-12, row-19"
 
     def test_the_article_is_named(self):
-        assert to_signal(_candidate()).detail["article"] == "VAT_IRR article 50"
+        assert to_signal(_candidate()).detail["article"] == "VAT_IRR Article 50"
+
+
+class TestTheLawIsNamedAsTheCorpusTitlesIt:
+    """Case 8 read "Raised from: Under VAT_LAW Article 2". The code is the key
+    the document was filed under, not a name an auditor cites it by."""
+
+    NAMES = {"VAT_IRR": "VAT Implementing Regulations"}
+
+    def test_the_statement_names_the_document(self):
+        statement = to_signal(_candidate(), self.NAMES).statement
+        assert statement.startswith("Under VAT Implementing Regulations Article 50")
+        assert "VAT_IRR" not in statement
+
+    def test_the_detail_names_it_the_same_way(self):
+        assert (
+            to_signal(_candidate(), self.NAMES).detail["article"] == "VAT Implementing Regulations Article 50"
+        )
+
+    def test_a_document_the_corpus_no_longer_names_falls_back_to_its_code(self):
+        """Never a name guessed from the code."""
+        assert cite(_candidate(document_code="VAT_OLD"), self.NAMES) == "VAT_OLD Article 50"
+
+    def test_the_key_does_not_move_with_the_name(self):
+        """Renaming a document must not turn last sweep's question into a new one."""
+        assert to_signal(_candidate(), self.NAMES).key == to_signal(_candidate()).key
+
+    def test_one_line_is_named_as_a_reference_not_counted(self):
+        """ "The lines are 3" read as a count. It was the one line's invoice number."""
+        statement = to_signal(_candidate(engaged_rows=[{"ref": "3"}])).statement
+        assert "It is the line referenced 3." in statement
+        assert "The lines are" not in statement
+
+    def test_several_lines_are_named_as_references(self):
+        assert "They are the lines referenced row-12, row-19." in to_signal(_candidate()).statement
+
+
+class TestTheSweepReadsTheNameFromTheCorpus:
+    """End to end through the stored sweep: the name is the corpus's own."""
+
+    async def test_a_stored_candidate_is_raised_under_the_documents_title(self, session, case_id):
+        import uuid
+
+        from app.investigation.models import RegulatorySweep
+        from app.investigation.regulatory_signals import signals_from_sweep
+        from app.rag.models import RegulatoryDocument
+
+        session.add(
+            RegulatoryDocument(
+                code="VAT_LAW", title="Value Added Tax Law", short_title="VAT Law", document_type="LAW"
+            )
+        )
+        sweep = RegulatorySweep(case_id=uuid.UUID(case_id))
+        session.add(sweep)
+        await session.flush()
+        candidate = _candidate(document_code="VAT_LAW", article_number=2, citation_id="VAT_LAW-A2")
+        candidate.sweep_id, candidate.case_id = sweep.id, uuid.UUID(case_id)
+        session.add(candidate)
+        await session.flush()
+
+        [signal] = await signals_from_sweep(session, uuid.UUID(case_id))
+        assert signal.statement.startswith("Under VAT Law Article 2")
+        assert "VAT_LAW" not in signal.statement
+        assert signal.detail["article"] == "VAT Law Article 2"

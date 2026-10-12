@@ -129,6 +129,14 @@ class TestACountSaysWhatItCounted:
         assert outcome.records_affected == 3
         assert outcome.unit == "column"
 
+    def test_a_missing_column_is_described_in_words(self):
+        """Case 8 showed "FIELD closing_balance, STATE ABSENT" under each one."""
+        statement = bank([bank_line()], missing=("closing_balance",))
+        [record] = _outcome(case(statement=statement), "BNK-STR-001").exceptions
+
+        assert record.computed["field"] == "closing balance"
+        assert record.computed["state"] == "Absent from the file"
+
     def test_a_check_that_groups_lines_never_calls_them_rows(self):
         """Over every check: one whose exceptions name other lines says what it counts."""
         rows = [_sale("INV-1", 3), _sale("INV-2", 7), _sale("INV-2", 8, amount="3000.00")]

@@ -83,6 +83,10 @@ EXCLUDED_UNNAMED = "EXCLUDED_UNNAMED"
 UNCLEAR = "UNCLEAR"
 #: Nothing has read it.
 UNREAD = "UNREAD"
+#: It states no description, so there is nothing for a reading to read. Not
+#: unread: no amount of reading will place it, and a pile of these headed "Not
+#: yet read", marked as waiting for the reader, said the opposite.
+UNDESCRIBED = "UNDESCRIBED"
 
 _BUILT_IN_LABELS: dict[str, str] = {
     ENGAGED: "Worth looking at",
@@ -92,6 +96,7 @@ _BUILT_IN_LABELS: dict[str, str] = {
     ORDINARY: "Ordinary business input",
     UNCLEAR: "Could not determine",
     UNREAD: "Not yet read",
+    UNDESCRIBED: "No description to read",
 }
 
 
@@ -141,6 +146,10 @@ class Member:
     wording_key: str = ""
     #: Why the reading put it here, in the reader's words.
     reason: str = ""
+    #: The line states no description, so no reading can place it - see
+    #: :data:`UNDESCRIBED`. Said by the caller, which is what knows the line
+    #: was never offered to a reading rather than not yet reached by one.
+    undescribed: bool = False
     #: Taken out of the decision by the auditor, and why. The classification is
     #: untouched: excluding a row is a statement about this decision, not a
     #: claim that the description means something else.
@@ -355,7 +364,7 @@ def kind_of(
     """
     if kinds and key in kinds:
         return kinds[key]
-    if key in (UNCLEAR, UNREAD):
+    if key in (UNCLEAR, UNREAD, UNDESCRIBED):
         return Kind.UNSETTLED
     if key == RESCUED:
         return Kind.RESCUED
@@ -455,7 +464,10 @@ def assemble(
     collected: dict[str, list[Member]] = {}
 
     for member, reading in members:
-        key = key_of(reading, limbs=limbs, excluded=excluded)
+        if member.undescribed and reading is None:
+            key = UNDESCRIBED
+        else:
+            key = key_of(reading, limbs=limbs, excluded=excluded)
         if regroup is not None:
             key = regroup(key, reading) or key
         override = overrides.get(member.row_id) if member.row_id is not None else None
@@ -643,6 +655,7 @@ __all__ = [
     "Override",
     "RESCUED",
     "UNCLEAR",
+    "UNDESCRIBED",
     "UNREAD",
     "assemble",
     "decidable",

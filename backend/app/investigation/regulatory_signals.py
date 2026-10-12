@@ -35,7 +35,9 @@ nobody read.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai.quoting import flatten
@@ -65,14 +67,20 @@ NAMED_IN_THE_SENTENCE = 6
 NAMED_IN_THE_DETAIL = 40
 
 
-def cite(candidate: RegulatoryCandidate) -> str:
+def cite(candidate: RegulatoryCandidate, names: Mapping[str, str] | None = None) -> str:
     """The provision, as an auditor would write it at the front of a sentence.
 
     Composed only from what the corpus returned. Where the sweep recorded no
     article number the citation is the document alone rather than a number
     invented to fill the slot.
+
+    The document is named as the corpus titles it - ``names`` maps each code to
+    that title - because the code is the key it was filed under: a question
+    reading "Under VAT_LAW Article 2" puts the database in front of an auditor.
+    The code stands in only for a document the corpus no longer names.
     """
-    document = (candidate.document_code or "").strip()
+    code = (candidate.document_code or "").strip()
+    document = ((names or {}).get(code) or code).strip()
     # Stored as a number, written as text. Composed here rather than formatted
     # at the call site so a missing number stays missing instead of becoming
     # "Article 0" or "Article None".
@@ -98,7 +106,7 @@ def _references(candidate: RegulatoryCandidate, limit: int) -> list[str]:
     return found
 
 
-def _statement(candidate: RegulatoryCandidate) -> str:
+def _statement(candidate: RegulatoryCandidate, names: Mapping[str, str] | None = None) -> str:
     """What the candidate says, in the article's terms and the sweep's figures.
 
     Written here rather than by a model. Every part of it is either quoted from
@@ -115,7 +123,7 @@ def _statement(candidate: RegulatoryCandidate) -> str:
     engaged = len(candidate.engaged_rows or [])
     obligation = (candidate.rule or candidate.obligation or "").rstrip(".").strip()
 
-    opening = f"Under {cite(candidate)}"
+    opening = f"Under {cite(candidate, names)}"
     if obligation:
         opening += f" - {obligation}"
     parts = [f"{opening}. {engaged} line(s) in the {where} appear to engage it"]
@@ -127,7 +135,10 @@ def _statement(candidate: RegulatoryCandidate) -> str:
     if named:
         more = engaged - len(named)
         listed = ", ".join(named) + (f" and {more} more" if more > 0 else "")
-        parts.append(f". The lines are {listed}")
+        # Said as references. "The lines are 3" read as a count of lines; it
+        # was the invoice number of the one line engaged.
+        which = "It is the line" if engaged == 1 else "They are the lines"
+        parts.append(f". {which} referenced {listed}")
 
     unclear = len(candidate.unclear_rows or [])
     if unclear:
@@ -145,13 +156,16 @@ def _statement(candidate: RegulatoryCandidate) -> str:
     return "".join(parts).strip() + "."
 
 
-def to_signal(candidate: RegulatoryCandidate) -> Signal | None:
-    """One candidate as a question, or None where it is only a coverage record."""
+def to_signal(candidate: RegulatoryCandidate, names: Mapping[str, str] | None = None) -> Signal | None:
+    """One candidate as a question, or None where it is only a coverage record.
+
+    ``names`` maps each corpus document's code to its title; see :func:`cite`.
+    """
     if not candidate.engaged_rows:
         return None
 
     detail = {
-        "article": f"{candidate.document_code} article {candidate.article_number or '?'}".strip(),
+        "article": cite(candidate, names),
         "citation": candidate.citation_id,
         "obligation": candidate.obligation,
         "criteria": candidate.criteria,
@@ -191,7 +205,7 @@ def to_signal(candidate: RegulatoryCandidate) -> Signal | None:
     return Signal(
         origin=SignalOrigin.REGULATORY_CONDITION,
         key=_key(candidate),
-        statement=_statement(candidate),
+        statement=_statement(candidate, names),
         # Uniform, and for the reason severity is uniform on a read observation:
         # a provision is not more serious because the model sounded certain
         # about it. What separates these for an auditor is the money on them,
@@ -212,12 +226,34 @@ async def signals_from_sweep(session: AsyncSession, case_id: uuid.UUID) -> list[
     """
     from . import sweep_store
 
+    candidates = await sweep_store.candidates(session, case_id)
+    if not candidates:
+        return []
+    names = await document_names(session)
     found: list[Signal] = []
-    for candidate in await sweep_store.candidates(session, case_id):
-        signal = to_signal(candidate)
+    for candidate in candidates:
+        signal = to_signal(candidate, names)
         if signal is not None:
             found.append(signal)
     return found
 
 
-__all__ = ["signals_from_sweep", "to_signal"]
+async def document_names(session: AsyncSession) -> dict[str, str]:
+    """Each corpus document's code, to the title an auditor would cite it by.
+
+    The short title where one was given at ingestion, else the full title - the
+    same name the retrieval layer writes into a reference.
+    """
+    from ..rag.models import RegulatoryDocument
+
+    rows = await session.execute(
+        select(RegulatoryDocument.code, RegulatoryDocument.short_title, RegulatoryDocument.title)
+    )
+    return {
+        code: (short or title or "").strip()
+        for code, short, title in rows.all()
+        if code and (short or title or "").strip()
+    }
+
+
+__all__ = ["cite", "document_names", "signals_from_sweep", "to_signal"]

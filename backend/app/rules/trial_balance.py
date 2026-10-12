@@ -130,8 +130,8 @@ def _structure(ctx: RuleContext) -> RuleOutcome:
         ExceptionRecord(
             reference=f"Missing column: {_readable(name)}",
             computed={
-                "field": name,
-                "state": "ABSENT",
+                "field": _readable(name),
+                "state": "Absent from the file",
                 "consequence": "Checks reading this field cannot run against this file.",
             },
             dataset_id=view.dataset_id,
@@ -142,7 +142,7 @@ def _structure(ctx: RuleContext) -> RuleOutcome:
             reference=f"Column not read: {header}",
             computed={
                 "header": header,
-                "state": "UNMAPPED",
+                "state": "Read by no check",
                 "consequence": "No canonical field was bound to this column, so nothing examines it.",
             },
             dataset_id=view.dataset_id,

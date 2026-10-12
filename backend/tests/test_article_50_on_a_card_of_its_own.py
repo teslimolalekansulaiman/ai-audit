@@ -177,7 +177,7 @@ class TestTheRuleBehindIt:
         got = _outcome(_imports(lines, (RESTRICTED, Label.ENGAGES)), "IMP-BLK-001")
 
         assert got.exceptions[0].computed["description"] == RESTRICTED
-        assert got.exceptions[0].computed["status"] == "READ AND AGREED"
+        assert got.exceptions[0].computed["status"] == "Read and agreed"
 
     def test_it_says_which_regime_each_declaration_cleared_under(self):
         """Rules 24 and 26 are separate questions of separate populations, so a

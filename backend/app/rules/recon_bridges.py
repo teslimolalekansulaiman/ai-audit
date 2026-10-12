@@ -1289,6 +1289,41 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
         output, inputs = _movement(charged), _movement(deducted)
         if output is None and inputs is None:
             return None
+        named = _named(charged, deducted, corrected)
+        # Assembled from both controls or not at all. Case 8's chart had an
+        # input control and nothing identified as output tax, and the net was
+        # drawn from the input side alone: every riyal of output tax the return
+        # declared became a difference, read as the taxpayer declaring more
+        # than their books carry. An account nobody has placed is not an
+        # account the books lack - only a settled chart says that, and then the
+        # missing side is nil and said to be.
+        unstated = [
+            noun
+            for noun, moved, role in (
+                ("output VAT", output, AccountRole.VAT_OUTPUT),
+                ("input VAT", inputs, AccountRole.VAT_INPUT),
+            )
+            if moved is None and not ledger.none_of(role)
+        ]
+        if unstated:
+            return Bridge(
+                kind=ReconciliationKind.BOOKS_NET_VAT,
+                label="The net VAT position in the books against the return",
+                declared=declared,
+                reconstructed=None,
+                declared_source="VAT return, net VAT due or reclaimable",
+                reconstructed_source="",
+                references=named,
+                withheld=(
+                    "The books keep no net VAT account, so their net position is the output VAT "
+                    "control set against the input VAT control - and no "
+                    f"{' or '.join(unstated)} account is identified on this trial balance. Drawn "
+                    "from one side, the net would report the whole of the other as a difference. "
+                    "Settle what each account on the trial balance is for: if none of them is "
+                    f"{' or '.join(unstated)}, the books record none and this is drawn on that basis."
+                ),
+                withheld_as=Blocker.MAPPING,
+            )
         # Credits less debits, from _movement, on all three. Output stands in
         # credit so it arrives positive and input stands in debit so it arrives
         # negative, which makes the net their sum rather than their difference.
@@ -1300,10 +1335,20 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
             if adjustments is not None
             else "no adjustment account confirmed"
         )
-        named = _named(charged, deducted, corrected)
+        # A side that is nil because the settled chart holds no such account
+        # is said in those words, not counted as "0 ... account(s)".
+        nil = [noun for noun, moved in (("output", output), ("input", inputs)) if moved is None]
+        controls = (
+            f"{len(charged)} output and {len(deducted)} input control account(s) set against each other"
+            if not nil
+            else (
+                f"{len(charged or deducted)} {'input' if nil == ['output'] else 'output'} control "
+                f"account(s) and no {nil[0]} VAT account - every account on it has been confirmed, "
+                "so the books record none"
+            )
+        )
         source = (
-            f"Trial balance, no net VAT account: {len(charged)} output and {len(deducted)} input "
-            f"control account(s) set against each other, less {third}, "
+            f"Trial balance, no net VAT account: {controls}, less {third}, "
             f"{_basis(ledger, charged + deducted + corrected)}"
         )
 

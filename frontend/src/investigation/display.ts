@@ -1,7 +1,7 @@
 /** Shared display helpers for the investigation workspace. */
 
 import type {
-  EvidenceStatus, FlagStatus, IssueOutcome, Priority, RuleStatus, Severity, Transition,
+  EvidenceStatus, FlagStatus, IssueOutcome, Priority, Reconciliation, RuleStatus, Severity, Transition,
 } from './types'
 
 export const SEVERITY_STYLES: Record<Severity, string> = {
@@ -216,6 +216,28 @@ export function count(value: number): string {
   return value.toLocaleString('en-GB')
 }
 
+/** Letters of the right-to-left scripts: Hebrew, Arabic and its supplements and presentation forms. */
+const RTL_LETTER = /[֐-׿؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/g
+/** Letters of the Latin script, accented ones included. */
+const LTR_LETTER = /[A-Za-zÀ-ɏ]/g
+
+/**
+ * Which way a text reads: right to left only where most of its letters do.
+ *
+ * Not the first letter, which is what `dir="auto"` goes by, and not any
+ * letter, which is what each screen's own test went by. A sentence the engine
+ * or a reader wrote in English about an Arabic description - "سيارة-لاندكروزر
+ * is a passenger vehicle of a kind readily put to private use" - starts with
+ * Arabic and is English, and set right to left it came out scrambled. A
+ * description written in Arabic with an account code in it is still Arabic.
+ */
+export function direction(text: string | null | undefined): 'rtl' | 'ltr' {
+  if (!text) return 'ltr'
+  const rtl = text.match(RTL_LETTER)?.length ?? 0
+  const ltr = text.match(LTR_LETTER)?.length ?? 0
+  return rtl > ltr ? 'rtl' : 'ltr'
+}
+
 /**
  * What a check counted, in the plural: "pairs", "columns", "gaps".
  *
@@ -226,6 +248,17 @@ export function count(value: number): string {
 export function units(unit: string | null | undefined): string {
   const named = (unit || 'row').trim().toLowerCase()
   return named === 'row' ? 'lines' : `${named}s`
+}
+
+/**
+ * What a comparison's two figures are called over their columns. "Declared"
+ * and "Reconstructed" where they are that; the documents' own names where the
+ * catalogue says they are not - a trial balance is neither, and a books
+ * comparison headed it "Declared" called the books a declaration.
+ */
+export function sidesOf(entry: Pick<Reconciliation, 'guidance'>): [string, string] {
+  const named = entry.guidance?.sides ?? []
+  return named.length === 2 ? [named[0], named[1]] : ['Declared', 'Reconstructed']
 }
 
 /**

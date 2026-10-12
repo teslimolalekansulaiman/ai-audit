@@ -1478,7 +1478,7 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
                     "article_50_limb": limb,
                     "article_50_limb_label": article_50.label_for(limb),
                     "article_50_exception": (found.exception if (found := article_50.limb(limb)) else ""),
-                    "status": "INDICATOR ONLY",
+                    "status": "Indicator only, not a conclusion",
                 },
                 amount=r.amount_excl_vat,
                 vat_impact=r.vat_charged,

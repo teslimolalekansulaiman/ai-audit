@@ -1338,6 +1338,10 @@ class ReconGuidanceOut(Model):
     #: Provisions the result may engage. Never a citation on a finding by
     #: itself: the law does not say "reconcile document A to document B".
     legal: list[str] = []
+    #: What the two figures are, as their columns are headed, where they are
+    #: not a declaration and a reconstruction - the trial balance is neither.
+    #: Empty where they are.
+    sides: list[str] = []
 
 
 class ProvisionalOut(Model):
