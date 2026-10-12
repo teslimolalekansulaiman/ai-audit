@@ -191,6 +191,21 @@ if [ "${LOCAL_MODELS}" = "true" ]; then
   PROFILES="${PROFILES}\"llm_target\": \"openai_compatible\""
   PROFILES="${PROFILES}, \"llm_default_model\": \"${LOCAL_GENERATION_MODEL}\""
   PROFILES="${PROFILES}, \"llm_capabilities\": \"${LOCAL_CAPABILITIES}\""
+  if [ -n "${LOCAL_EMBEDDING_MODEL}" ]; then
+    # Embeddings move with it, as a set. The model decides whether retrieval
+    # reaches anything - a corpus is found only by a query embedded under the
+    # same name - and the batching is a property of this endpoint rather than a
+    # preference: the sidecar returns one vector per input, where the gateway
+    # returns exactly one however many are sent.
+    #
+    # Switching to a model the corpus has no vectors under does not fail. The
+    # application keeps retrieval where the vectors are and says it did.
+    PROFILES="${PROFILES}, \"llm_embedding_model\": \"${LOCAL_EMBEDDING_MODEL}\""
+    PROFILES="${PROFILES}, \"embedding_target\": \"openai_compatible\""
+    PROFILES="${PROFILES}, \"embedding_base_url\": \"http://localhost:11434/v1\""
+    PROFILES="${PROFILES}, \"llm_embedding_batch_size\": ${LOCAL_EMBEDDING_BATCH_SIZE}"
+    PROFILES="${PROFILES}, \"llm_embedding_concurrency\": ${LOCAL_EMBEDDING_CONCURRENCY}"
+  fi
   PROFILES="${PROFILES}${CLEARED}}}"
 
   printf '%s\n' \

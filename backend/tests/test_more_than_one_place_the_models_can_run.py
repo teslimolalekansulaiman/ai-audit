@@ -125,34 +125,35 @@ class TestWhatAProfileChanges:
 
 
 class TestWhatAProfileMayNotReach:
-    @pytest.mark.parametrize(
-        "field",
-        ["llm_embedding_model", "embedding_target", "embedding_base_url", "llm_embedding_dimensions"],
-    )
-    def test_it_cannot_move_the_embeddings(self, field):
-        """A corpus is bound to the model that produced its vectors. Moved by a
-        switch, retrieval returns nothing and nothing reports a fault."""
-        offered = with_profiles(**{LOCAL: {**SERVED_HERE, field: "something-else"}})
-
-        with pytest.raises(LLMConfigurationError, match="bound to the corpus"):
-            offered.profiles()
-
     @pytest.mark.parametrize("field", ["anthropic_api_key", "openai_compatible_api_key", "humain_api_key"])
     def test_it_cannot_carry_a_credential(self, field):
+        """Every endpoint a deployment offers is configured in the environment,
+        keys included; a profile says which of them to use and nothing more."""
         offered = with_profiles(**{LOCAL: {**SERVED_HERE, field: "sk-not-a-real-key"}})
 
         with pytest.raises(LLMConfigurationError, match="credential belongs in the environment"):
             offered.profiles()
 
-    def test_the_embedding_role_is_not_among_the_fields_it_may_set(self):
-        assert "llm_role_embedding_model" not in LLMSettings.PROFILE_FIELDS
-        assert "llm_embedding_model" not in LLMSettings.PROFILE_FIELDS
+    def test_the_embeddings_may_move_but_only_as_a_set(self):
+        """They were forbidden outright, and the ban was the wrong shape:
+        generation served here while retrieval calls a hosted service is not
+        local. They move together because the throughput settings are
+        properties of the endpoint - see
+        test_retrieval_stays_where_the_vectors_are for the whole rule."""
+        partial = {**SERVED_HERE, "llm_embedding_batch_size": 64}
 
-    def test_every_other_generation_role_is(self):
+        with pytest.raises(LLMConfigurationError, match="without naming the model"):
+            with_profiles(**{LOCAL: partial}).profiles()
+
+    def test_the_embedding_role_has_no_model_field_of_its_own(self):
+        """It is served by the embedding settings, not by a role override."""
+        assert "llm_role_embedding_model" not in LLMSettings.PROFILE_FIELDS
+
+    def test_every_generation_role_can_be_named(self):
         """A role a profile cannot name is a role that does not move with it -
         which would leave a switched deployment calling the model it left."""
         for role in GENERATION_ROLES:
-            assert f"llm_role_{role.name.lower()}_model" in LLMSettings.PROFILE_FIELDS
+            assert f"llm_role_{role.name.lower()}_model" in LLMSettings.GENERATION_FIELDS
 
 
 class TestANameNothingDefines:

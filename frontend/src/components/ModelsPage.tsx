@@ -103,18 +103,26 @@ export function ModelsPage() {
     return <StateNotice tone="loading" title="Reading which models are answering" message="One moment." />
   }
 
-  const options: Array<{ key: string; name: string | null; label: string; resolves: Record<string, string> }> = [
+  const options: Array<{
+    key: string
+    name: string | null
+    label: string
+    resolves: Record<string, string>
+    embedsWith: string
+  }> = [
     {
       key: CONFIGURED,
       name: null,
       label: 'As this deployment is configured',
       resolves: state.configured,
+      embedsWith: '',
     },
     ...state.offered.map((profile: ModelProfile) => ({
       key: profile.name,
       name: profile.name,
       label: profile.name,
       resolves: profile.resolves,
+      embedsWith: profile.embedsWith,
     })),
   ]
 
@@ -141,6 +149,33 @@ export function ModelsPage() {
           actually call.
         </p>
         <Roles resolves={state.serving} />
+
+        {/* Retrieval is the half that fails without saying so. A query embedded
+            under a model nothing was produced by matches nothing: no passages,
+            no error, every component healthy. So the model and its coverage are
+            stated, not implied. */}
+        <div className="mt-4 border-t border-slate-100 pt-3">
+          <div className="flex items-baseline justify-between gap-3 text-sm">
+            <span className="text-slate-600">Retrieval</span>
+            <span className="font-mono text-xs text-slate-800">{state.retrieval.model}</span>
+          </div>
+          <p
+            className={`mt-1 text-xs ${
+              state.retrieval.complete ? 'text-slate-500' : 'font-medium text-amber-700'
+            }`}
+          >
+            {state.retrieval.chunks === 0
+              ? 'No corpus is loaded, so there is nothing to search either way.'
+              : `${state.retrieval.embedded.toLocaleString()} of ${state.retrieval.chunks.toLocaleString()} passages embedded under this model.`}
+          </p>
+          {state.retrievalFellBack ? (
+            <p className="mt-1 text-xs font-medium text-amber-700">
+              The models you chose produce their own vectors, and the corpus has none under that
+              name yet — so retrieval is still reading the ones it has. Embed the corpus here to
+              move it; nothing is replaced, and switching back needs nothing.
+            </p>
+          ) : null}
+        </div>
       </section>
 
       {options.length > 1 ? (
@@ -177,6 +212,18 @@ export function ModelsPage() {
                     </button>
                   </div>
                   <Roles resolves={option.resolves} compare={active ? undefined : state.serving} />
+                  {option.embedsWith ? (
+                    <p className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
+                      Retrieval:{' '}
+                      <span className="font-mono text-slate-700">{option.embedsWith}</span>
+                      {state.retrieval.byModel[option.embedsWith] ? null : (
+                        <span className="text-amber-700">
+                          {' '}
+                          — no passages embedded under this model yet
+                        </span>
+                      )}
+                    </p>
+                  ) : null}
                 </div>
               )
             })}

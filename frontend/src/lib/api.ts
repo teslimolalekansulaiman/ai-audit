@@ -1332,6 +1332,17 @@ export async function readPublishedRules(includeRetired = false): Promise<Publis
 export interface ModelProfile {
   name: string
   resolves: Record<string, string>
+  /** The model this profile would produce and search vectors with. */
+  embedsWith: string
+}
+
+/** What retrieval is reading, and how much of the corpus it can reach. */
+export interface RetrievalCoverage {
+  model: string
+  embedded: number
+  chunks: number
+  complete: boolean
+  byModel: Record<string, number>
 }
 
 export interface ModelProfiles {
@@ -1342,10 +1353,34 @@ export interface ModelProfiles {
   configured: Record<string, string>
   /** What is answering now. The point of the screen: resolved, not restated. */
   serving: Record<string, string>
+  retrieval: RetrievalCoverage
+  /**
+   * The chosen profile asked for its own embeddings and the corpus has none,
+   * so retrieval stayed where the vectors are. Reported because the failure it
+   * avoids reports nothing at all.
+   */
+  retrievalFellBack: boolean
+}
+
+interface WireProfiles {
+  chosen: string | null
+  offered: Array<{ name: string; resolves: Record<string, string>; embeds_with: string }>
+  configured: Record<string, string>
+  serving: Record<string, string>
+  retrieval: { model: string; embedded: number; chunks: number; complete: boolean; by_model: Record<string, number> }
+  retrieval_fell_back: boolean
 }
 
 export async function readModelProfiles(): Promise<ModelProfiles> {
-  return request<ModelProfiles>('/llm/profiles')
+  const wire = await request<WireProfiles>('/llm/profiles')
+  return {
+    chosen: wire.chosen,
+    offered: wire.offered.map((p) => ({ name: p.name, resolves: p.resolves, embedsWith: p.embeds_with })),
+    configured: wire.configured,
+    serving: wire.serving,
+    retrieval: { ...wire.retrieval, byModel: wire.retrieval.by_model },
+    retrievalFellBack: wire.retrieval_fell_back,
+  }
 }
 
 export async function chooseModelProfile(profile: string | null): Promise<ModelProfiles> {

@@ -78,13 +78,29 @@ async def read_profiles(session: AsyncSession = Depends(get_session)) -> dict[st
     settings = get_llm_settings()
     chosen = await model_profile.load(session, force=True)
     offered = settings.profiles()
+    serving = model_profile.settings_now(settings)
     return {
         "chosen": chosen,
+        # What retrieval is actually reading, and how much of the corpus it can
+        # reach. Reported because the failure it guards against reports nothing:
+        # a model with no vectors returns no passages and no error.
+        "retrieval": await model_profile.coverage(session, settings),
+        # True where the chosen profile asked for its own embeddings and the
+        # corpus has none, so retrieval stayed where the vectors are.
+        "retrieval_fell_back": serving.llm_embedding_model
+        != settings.with_profile(chosen).llm_embedding_model
+        if chosen
+        else False,
         # Named by the deployment and never here: a provider's name written into
         # the application would be the one thing the adapter layer exists to
         # keep out of it.
         "offered": [
-            {"name": name, "resolves": _resolved(settings.with_profile(name))} for name in sorted(offered)
+            {
+                "name": name,
+                "resolves": _resolved(settings.with_profile(name)),
+                "embeds_with": settings.with_profile(name).llm_embedding_model,
+            }
+            for name in sorted(offered)
         ],
         "configured": _resolved(settings),
         "serving": _resolved(model_profile.settings_now(settings)),

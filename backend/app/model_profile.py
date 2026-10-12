@@ -24,12 +24,14 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .llm.config import LLMSettings, get_llm_settings
 from .models import ModelProfileChoice
+from .rag import indexing
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,15 @@ FRESH_FOR = 30.0
 _chosen: str | None = None
 _loaded_at: float | None = None
 
+#: Whether the chosen profile's embeddings have a corpus to search.
+#:
+#: A profile may move embeddings, and moving them is the difference between a
+#: deployment that runs without a gateway and one that only appears to. But a
+#: model with no vectors does not fail: retrieval filters by model name, finds
+#: nothing, and every component reports itself healthy - so the switch is
+#: allowed and the shortfall is carried here, where the screen can say it.
+_embeddings_ready: bool = True
+
 
 def current() -> str | None:
     """The chosen profile, or ``None`` for the deployment's configuration.
@@ -53,11 +64,52 @@ def current() -> str | None:
     return _chosen
 
 
-def remember(name: str | None) -> None:
+def remember(name: str | None, *, embeddings_ready: bool = True) -> None:
     """Holds a choice without reading it back."""
-    global _chosen, _loaded_at
+    global _chosen, _loaded_at, _embeddings_ready
     _chosen = name
+    _embeddings_ready = embeddings_ready
     _loaded_at = time.monotonic()
+
+
+def embeddings_ready() -> bool:
+    """False where the chosen profile's embedding model has no corpus yet."""
+    return _embeddings_ready
+
+
+async def coverage(session: AsyncSession, settings: LLMSettings | None = None) -> dict[str, Any]:
+    """How much of the corpus each embedding model has, and what is in use.
+
+    Read rather than assumed, because the failure this exists for is the one
+    that reports nothing: a model with no vectors returns no passages and no
+    error. ``embedded`` is counted per model, so a back-fill in progress shows
+    as a fraction rather than as a yes.
+    """
+    settings = get_llm_settings() if settings is None else settings
+    counts = await indexing.embedded_counts(session)
+    summary = await indexing.corpus_summary(session)
+    chunks = int(summary.get("retrievable_chunks") or 0)
+    serving = settings_now(settings)
+    model = serving.llm_embedding_model
+    return {
+        "model": model,
+        "embedded": int(counts.get(model, 0)),
+        "chunks": chunks,
+        "by_model": {name: int(count) for name, count in counts.items()},
+        "complete": chunks == 0 or int(counts.get(model, 0)) >= chunks,
+    }
+
+
+async def _embeddings_have_a_corpus(session: AsyncSession, settings: LLMSettings, name: str) -> bool:
+    """Whether the named profile's embedding model has anything to search."""
+    try:
+        wanted = settings.with_profile(name).llm_embedding_model
+    except Exception:  # noqa: BLE001 - an unknown name is handled by the caller
+        return True
+    if wanted == settings.llm_embedding_model:
+        return True
+    counts = await indexing.embedded_counts(session)
+    return int(counts.get(wanted, 0)) > 0
 
 
 def stale() -> bool:
@@ -73,7 +125,8 @@ async def load(session: AsyncSession, *, force: bool = False) -> str | None:
             select(ModelProfileChoice.profile).order_by(ModelProfileChoice.chosen_at.desc()).limit(1)
         )
     ).scalar_one_or_none()
-    remember(row)
+    ready = True if not row else await _embeddings_have_a_corpus(session, get_llm_settings(), row)
+    remember(row, embeddings_ready=ready)
     return row
 
 
@@ -90,7 +143,8 @@ async def choose(session: AsyncSession, name: str | None, *, by: str) -> None:
         settings.with_profile(name)  # Raises where the name is not on offer.
     session.add(ModelProfileChoice(profile=name or "", chosen_by=by))
     await session.flush()
-    remember(name)
+    ready = True if name is None else await _embeddings_have_a_corpus(session, settings, name)
+    remember(name, embeddings_ready=ready)
     logger.info("The models were switched to %s by %s", name or "the deployment's configuration", by)
 
 
@@ -108,7 +162,22 @@ def settings_now(base: LLMSettings | None = None) -> LLMSettings:
     if not name:
         return settings
     try:
-        return settings.with_profile(name)
+        chosen = settings.with_profile(name)
     except Exception:  # noqa: BLE001 - the reason is in the message, not the type
         logger.warning("The chosen models are not on offer any more; using the configured ones.")
         return settings
+
+    if _embeddings_ready or chosen.llm_embedding_model == settings.llm_embedding_model:
+        return chosen
+
+    # Generation moves; retrieval stays where the corpus is.
+    #
+    # The alternative is a corpus that cannot be searched: a query embedded by a
+    # model no vector was produced by matches nothing, and nothing says so. So
+    # the fall back is to the embeddings that have a corpus - and it is declared
+    # rather than silent, because a deployment answering locally while its
+    # retrieval leaves the building is exactly what the person who chose this
+    # would want to know.
+    return chosen.model_copy(
+        update={field: getattr(settings, field) for field in LLMSettings.EMBEDDING_FIELDS}
+    )

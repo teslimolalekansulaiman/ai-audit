@@ -402,14 +402,12 @@ class LLMSettings(BaseSettings):
         )
 
     # ------------------------------------------------------------- profiles
-    #: What a profile may set. Generation only, and nothing that is a secret.
+    #: What a profile may set, and nothing that is a secret.
     #:
-    #: Closed rather than open because the two things it must never reach are
-    #: the two that would fail quietly. Embeddings are bound to the corpus they
-    #: produced - a profile that moved them would strand every vector and leave
-    #: retrieval returning nothing with every component reporting healthy - and
-    #: a credential does not belong in configuration a database row selects.
-    PROFILE_FIELDS: ClassVar[frozenset[str]] = frozenset(
+    #: Closed rather than open: a credential does not belong in configuration a
+    #: database row selects, so every ``*_api_key`` is absent and naming one is
+    #: refused with the reason.
+    GENERATION_FIELDS: ClassVar[frozenset[str]] = frozenset(
         {
             "llm_target",
             "llm_default_model",
@@ -424,6 +422,36 @@ class LLMSettings(BaseSettings):
         | {f"llm_role_{role.name.lower()}_model" for role in ModelRole if role is not ModelRole.EMBEDDING}
     )
 
+    #: What a profile may set about embeddings - all of it, or none of it.
+    #:
+    #: These were forbidden outright, because a corpus is bound to the model
+    #: that produced its vectors and a profile that moved the model alone would
+    #: leave retrieval returning nothing with everything reporting healthy. The
+    #: ban was the wrong shape: generation served next to the application while
+    #: retrieval still called out to a hosted service is not local, and the
+    #: deployment that chose local is the one least able to see it.
+    #:
+    #: They move as a set because they are not independent. The throughput
+    #: settings are properties of the endpoint, not preferences: this
+    #: deployment's gateway returns exactly one vector however many texts are
+    #: sent, so it embeds one at a time and sixteen at once, while the sidecar
+    #: returns one per input and wants the opposite. A profile that moved the
+    #: model and left the batching would either embed a sixty-fourth of the
+    #: corpus looking perfectly ingested, or queue sixteen requests at a single
+    #: process and call it parallelism.
+    EMBEDDING_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "llm_embedding_model",
+            "embedding_target",
+            "embedding_base_url",
+            "llm_embedding_dimensions",
+            "llm_embedding_batch_size",
+            "llm_embedding_concurrency",
+        }
+    )
+
+    PROFILE_FIELDS: ClassVar[frozenset[str]] = GENERATION_FIELDS | EMBEDDING_FIELDS
+
     def profiles(self) -> dict[str, dict[str, Any]]:
         """Every alternative this deployment offers, by name."""
         found = _parse_json_mapping(self.llm_profiles, "LLM_PROFILES")
@@ -435,8 +463,16 @@ class LLMSettings(BaseSettings):
                 raise LLMConfigurationError(
                     f"LLM_PROFILES['{name}'] sets {', '.join(sorted(unknown))}, which a profile may "
                     "not: it may name a target, the models serving each role and what they can do, "
-                    "and nothing else. Embeddings are bound to the corpus that was built with them, "
-                    "and a credential belongs in the environment rather than in a stored choice."
+                    "and where embeddings are produced. A credential belongs in the environment "
+                    "rather than in a stored choice."
+                )
+            embedding = set(overlay) & self.EMBEDDING_FIELDS
+            if embedding and "llm_embedding_model" not in overlay:
+                raise LLMConfigurationError(
+                    f"LLM_PROFILES['{name}'] moves embeddings ({', '.join(sorted(embedding))}) "
+                    "without naming the model that produces them. A corpus is found only by a query "
+                    "embedded under the same name, so the model is what decides whether retrieval "
+                    "reaches anything - and the rest are properties of the endpoint it moves to."
                 )
         return found
 

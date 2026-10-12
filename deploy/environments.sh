@@ -37,6 +37,9 @@ case "${ENVIRONMENT}" in
     LOCAL_MODELS=""
     LOCAL_GENERATION_MODEL=""
     LOCAL_CAPABILITIES=""
+    LOCAL_EMBEDDING_MODEL=""
+    LOCAL_EMBEDDING_BATCH_SIZE=64
+    LOCAL_EMBEDDING_CONCURRENCY=1
     LOCAL_PROFILE_NAME=""
     HOSTED_PROFILE_NAME=""
     LLM_TARGET=openai_compatible
@@ -145,6 +148,22 @@ case "${ENVIRONMENT}" in
     # cannot is an error on every call rather than a quieter answer:
     # reasoning_controls and tool_calling are both left off.
     LOCAL_CAPABILITIES=json_output
+    # Retrieval moves with generation, so that choosing the local models means
+    # the whole round runs here. bge-m3 is already in the sidecar's image, and
+    # it is what the stable environment's corpus was built with.
+    #
+    # The corpus on this deployment was embedded by the hosted model, so until
+    # it is embedded again under this name there is nothing here to search.
+    # That is not an error and does not stop the switch: retrieval stays where
+    # the vectors are and the screen says so, and POST /api/rag/embed fills
+    # this one in beside the other rather than replacing it.
+    LOCAL_EMBEDDING_MODEL=bge-m3
+    # The sidecar's numbers, not the gateway's, and they are not preferences.
+    # The gateway returns exactly one vector however many texts are sent, so it
+    # is given one at a time and sixteen at once; the sidecar returns one per
+    # input, so it takes them in sixty-fours and one call at a time.
+    LOCAL_EMBEDDING_BATCH_SIZE=64
+    LOCAL_EMBEDDING_CONCURRENCY=1
     # What the screen calls each of them. Named here because a provider's name
     # written into the application is the one thing the adapter layer exists to
     # keep out of it.
