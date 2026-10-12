@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -213,6 +213,21 @@ class LLMSettings(BaseSettings):
 
     #: JSON object keyed by role name, for overriding more than the model.
     llm_role_overrides: str = ""
+    #: Named alternatives to the configured generation setup, as JSON, so a
+    #: deployment can offer more than one and be switched between them without
+    #: a redeploy: ``{"on this deployment": {"llm_target": "openai_compatible",
+    #: "llm_default_model": "gemma3:4b", ...}}``.
+    #:
+    #: A profile is an overlay and never the whole configuration. Unset, or set
+    #: to a name nothing defines, the settings are exactly what the environment
+    #: says - which is what makes adding this change nothing until somebody
+    #: chooses something.
+    #:
+    #: It carries no credential. Every endpoint a deployment offers is
+    #: configured in the environment as it always was, keys included, and a
+    #: profile selects between them; a key in here would be a secret in a
+    #: database row, readable by anything that can read configuration.
+    llm_profiles: str = ""
 
     # --- OpenAI-compatible endpoint (development / testing) -----------------
     # OpenAI compatibility is a protocol here, not a statement about who hosts
@@ -385,6 +400,67 @@ class LLMSettings(BaseSettings):
                 for k, v in _parse_json_mapping(self.embedding_headers, "EMBEDDING_HEADERS").items()
             },
         )
+
+    # ------------------------------------------------------------- profiles
+    #: What a profile may set. Generation only, and nothing that is a secret.
+    #:
+    #: Closed rather than open because the two things it must never reach are
+    #: the two that would fail quietly. Embeddings are bound to the corpus they
+    #: produced - a profile that moved them would strand every vector and leave
+    #: retrieval returning nothing with every component reporting healthy - and
+    #: a credential does not belong in configuration a database row selects.
+    PROFILE_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "llm_target",
+            "llm_default_model",
+            "llm_capabilities",
+            "llm_reasoning_effort",
+            "llm_max_output_tokens",
+            "llm_timeout_seconds",
+            "llm_context_window",
+            "llm_fallback_model",
+            "llm_role_overrides",
+        }
+        | {f"llm_role_{role.name.lower()}_model" for role in ModelRole if role is not ModelRole.EMBEDDING}
+    )
+
+    def profiles(self) -> dict[str, dict[str, Any]]:
+        """Every alternative this deployment offers, by name."""
+        found = _parse_json_mapping(self.llm_profiles, "LLM_PROFILES")
+        for name, overlay in found.items():
+            if not isinstance(overlay, dict):
+                raise LLMConfigurationError(f"LLM_PROFILES['{name}'] must be a JSON object.")
+            unknown = set(overlay) - self.PROFILE_FIELDS
+            if unknown:
+                raise LLMConfigurationError(
+                    f"LLM_PROFILES['{name}'] sets {', '.join(sorted(unknown))}, which a profile may "
+                    "not: it may name a target, the models serving each role and what they can do, "
+                    "and nothing else. Embeddings are bound to the corpus that was built with them, "
+                    "and a credential belongs in the environment rather than in a stored choice."
+                )
+        return found
+
+    def with_profile(self, name: str | None) -> "LLMSettings":
+        """This configuration as the named profile would have it.
+
+        An unknown name is refused rather than ignored. A deployment whose
+        profile was renamed would otherwise go on answering on whatever the
+        environment says, which is a different configuration from the one the
+        screen reports - and the auditor reading a finding has no way to tell.
+        """
+        if not name:
+            return self
+        found = self.profiles()
+        if name not in found:
+            raise LLMConfigurationError(
+                f"No profile named '{name}' is configured. "
+                f"This deployment offers: {', '.join(sorted(found)) or 'none'}."
+            )
+        # Validated rather than copied over. model_copy writes values in
+        # untouched, so a profile naming a target left llm_target a plain
+        # string: every `is LLMTarget.X` comparison in the adapter factory
+        # then failed and the deployment quietly built the wrong adapter.
+        return type(self).model_validate({**self.model_dump(), **found[name]})
 
     def _role_override(self, role: ModelRole) -> dict[str, Any]:
         overrides = _parse_json_mapping(self.llm_role_overrides, "LLM_ROLE_OVERRIDES")
