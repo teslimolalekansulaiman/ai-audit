@@ -620,7 +620,15 @@ async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_grou
     for line in lines:
         if line.id in described:
             continue
-        members.append((member(line, reason="The line carries no narrative, so nothing can read it."), None))
+        members.append(
+            (
+                replace(
+                    member(line, reason="The line carries no narrative, so nothing can read it."),
+                    undescribed=True,
+                ),
+                None,
+            )
+        )
 
     def regroup(key: str, reading: object | None) -> str:
         # A supply placed in neither business is the population this heading

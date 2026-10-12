@@ -21,7 +21,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { count } from '../../investigation/display'
+import { count, direction } from '../../investigation/display'
 import type { AccountRoleRow, AccountRoleWorkView } from '../../investigation/types'
 import { Chip, Notice, Panel } from './primitives'
 
@@ -249,7 +249,7 @@ function AccountRow({
             />
           )}
           {account.proposedReason ? (
-            <span className="text-[11px] leading-relaxed text-slate-500" dir="auto">
+            <span className="text-[11px] leading-relaxed text-slate-500" dir={direction(account.proposedReason)}>
               {account.proposedReason}
             </span>
           ) : null}

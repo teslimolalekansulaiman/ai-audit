@@ -419,10 +419,23 @@ def _compare(
     # side of three files, one of which carries a single line dated the month
     # before, is this period's side with a line at its edge - and each
     # population's own span is in the cover above, line by line.
-    if any(all(cover.outside for cover in covers) for covers in (left_covers, right_covers)):
+    #
+    # A population that dates nothing is not evidence either way. A trial
+    # balance beside a register dated wholly in another year used to keep its
+    # side from counting as outside, so of four relationships on one case,
+    # each with a register in another period, three carried the warning and
+    # the one with an account on the same side did not. Its period is unknown,
+    # which is said; the dated rows beside it are still in another period.
+    if any(_wholly_outside(covers) for covers in (left_covers, right_covers)):
         metrics["period_warning"] = (
             "At least one side is entirely outside the audit period, so this difference "
             "does not measure a shortfall in the period under audit."
+        )
+    elif any(_dated_part_outside(covers) for covers in (left_covers, right_covers)):
+        metrics["period_warning"] = (
+            "Every dated row on at least one side falls outside the audit period, and the rest "
+            "of that side carries no date to place it, so this difference does not measure a "
+            "shortfall in the period under audit."
         )
 
     status = ProbeStatus.MEASURED
@@ -444,6 +457,22 @@ def _compare(
         detail=_rows(kept, probe),
         metrics=metrics,
     )
+
+
+def _wholly_outside(covers: list[Coverage]) -> bool:
+    """Whether every population on one side is dated, and dated in another period."""
+    return bool(covers) and all(cover.outside for cover in covers)
+
+
+def _dated_part_outside(covers: list[Coverage]) -> bool:
+    """Whether everything on one side that carries a date is in another period.
+
+    True only where something is dated and something is not: a side nothing on
+    which is dated says nothing about its period, and one wholly dated is the
+    case above.
+    """
+    dated = [cover for cover in covers if cover.earliest is not None and cover.latest is not None]
+    return bool(dated) and len(dated) < len(covers) and all(cover.outside for cover in dated)
 
 
 def _measure(probe: Probe, rows: list[object], covers: Coverage) -> ProbeResult:

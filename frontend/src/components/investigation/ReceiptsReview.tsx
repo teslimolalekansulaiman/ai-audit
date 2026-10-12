@@ -924,10 +924,12 @@ function ResemblingParties({
       <div className="mt-2 flex flex-col gap-1.5">
         {candidates.map((candidate) => (
           <div key={candidate.named} className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-violet-900" dir="auto">
-              <span className="font-medium">{candidate.named}</span>
+            {/* An English question about two names that may be Arabic: the
+                sentence reads left to right and each name keeps its own way. */}
+            <span className="text-[11px] text-violet-900" dir="ltr">
+              <bdi className="font-medium">{candidate.named}</bdi>
               {' - the same entity as '}
-              <span className="font-medium">{candidate.resembles}</span>?
+              <bdi className="font-medium">{candidate.resembles}</bdi>?
             </span>
             <button
               type="button"
@@ -1000,12 +1002,12 @@ function UnknownParties({
           <button
             key={name}
             type="button"
-            dir="auto"
+            dir="ltr"
             disabled={busy || working === name}
             onClick={() => accept(name)}
             className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] text-amber-900 transition hover:bg-amber-100 disabled:opacity-40"
           >
-            {name} - confirm as theirs
+            <bdi>{name}</bdi> - confirm as theirs
           </button>
         ))}
       </div>

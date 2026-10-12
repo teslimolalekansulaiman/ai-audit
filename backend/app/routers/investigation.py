@@ -3284,6 +3284,39 @@ async def write_relationship(
     return {"id": str(record.id), "key": record.key, "status": record.status.value}
 
 
+@router.post("/relationships/{probe_id}/question", status_code=http_status.HTTP_201_CREATED)
+async def raise_from_relationship(
+    case_id: uuid.UUID,
+    probe_id: uuid.UUID,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """A confirmed relationship's gap, opened as a question in Investigation.
+
+    The route a relationship takes towards a finding: a question first, worked
+    and settled there like any other. Refused, in words, where there is nothing
+    to raise or where Investigation already asks it.
+    """
+    await _require_case(session, case_id)
+    try:
+        record = await relationships.raise_question(session, case_id, probe_id, actor=actor)
+    except relationships.Refused as error:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Relationship not found.")
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=record.opened_round or None,
+        event_type=EventType.INVESTIGATION_RUN,
+        title=f"Question raised from a relationship: {record.signal_statement[:120]}",
+        detail={"hypothesis_id": str(record.id), "origin": record.origin.value, "probe_id": str(probe_id)},
+        actor=actor,
+    )
+    await session.commit()
+    return {"id": str(record.id), "state": record.state.value}
+
+
 @router.patch("/probes/{probe_id}", status_code=http_status.HTTP_200_OK)
 async def update_probe(
     case_id: uuid.UUID,

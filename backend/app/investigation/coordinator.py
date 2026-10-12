@@ -58,7 +58,7 @@ from ..ai.context import CaseContext
 from ..ai.evidence import Review, review
 from ..ai.investigator import VOCABULARY as _VOCABULARY
 from ..ai.investigator import vocabulary_prompt
-from ..ai.parsing import parse_object
+from ..ai.parsing import clip, parse_object
 from ..ai.regulation import RegulationSource, is_configured, null_source
 from ..ai.tools import Capability as ToolCapability
 from ..ai.tools import ToolCall, ToolContext, invoke
@@ -930,8 +930,8 @@ async def _put_the_alternative_to_a_test(
             {
                 "key": key,
                 "spec": spec,
-                "question": str(challenge.get("alternative_explanation") or "")[:400],
-                "rationale": f"Put to the claim: {explanation.statement}"[:400],
+                "question": clip(challenge.get("alternative_explanation"), 400),
+                "rationale": clip(f"Put to the claim: {explanation.statement}", 400),
             },
         )
 

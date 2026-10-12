@@ -172,8 +172,10 @@ def line_out(line, dataset: Dataset | None, fields: tuple[_Field, ...]) -> S.Exc
 async def exceptions_out(session: AsyncSession, rows: Sequence[RuleException]) -> list[S.RuleExceptionOut]:
     """A check's exceptions, each with the line it is about where it is about one."""
     found: dict[tuple[str, uuid.UUID], tuple[object, tuple[_Field, ...]]] = {}
+    others = {row.id: _others(row) for row in rows}
     for column, model, fields in _KINDS:
         wanted = {getattr(row, column) for row in rows if getattr(row, column) is not None}
+        wanted |= {pointer for pointers in others.values() for kind, pointer in pointers if kind == column}
         if not wanted:
             continue
         lines = await session.execute(select(model).where(model.id.in_(wanted)))
@@ -185,14 +187,18 @@ async def exceptions_out(session: AsyncSession, rows: Sequence[RuleException]) -
         loaded = await session.execute(select(Dataset).where(Dataset.id.in_(dataset_ids)))
         datasets = {dataset.id: dataset for dataset in loaded.scalars()}
 
+    def shown(column: str, pointer: uuid.UUID) -> S.ExceptionLineOut | None:
+        if (column, pointer) not in found:
+            return None
+        stored, fields = found[(column, pointer)]
+        return line_out(stored, datasets.get(stored.dataset_id), fields)
+
     out = []
     for row in rows:
         line = None
         for column, _model, _fields in _KINDS:
             pointer = getattr(row, column)
-            if pointer is not None and (column, pointer) in found:
-                stored, fields = found[(column, pointer)]
-                line = line_out(stored, datasets.get(stored.dataset_id), fields)
+            if pointer is not None and (line := shown(column, pointer)) is not None:
                 break
         out.append(
             S.RuleExceptionOut(
@@ -201,6 +207,30 @@ async def exceptions_out(session: AsyncSession, rows: Sequence[RuleException]) -
                 amount=row.amount,
                 vat_impact=row.vat_impact,
                 line=line,
+                with_lines=[
+                    other
+                    for column, pointer in others[row.id]
+                    if (other := shown(column, pointer)) is not None
+                ],
             )
         )
     return out
+
+
+def _others(row: RuleException) -> list[tuple[str, uuid.UUID]]:
+    """The other lines an exception is about, as (column, id), in the order recorded.
+
+    Read defensively: the list is stored JSON, and an entry naming a column no
+    line kind uses, or an id that does not parse, is skipped rather than
+    trusted - a line that cannot be found is not shown, never guessed at.
+    """
+    known = {column for column, _model, _fields in _KINDS}
+    pointers = []
+    for entry in getattr(row, "with_lines", None) or []:
+        if not isinstance(entry, dict) or entry.get("column") not in known:
+            continue
+        try:
+            pointers.append((entry["column"], uuid.UUID(str(entry.get("id")))))
+        except ValueError:
+            continue
+    return pointers

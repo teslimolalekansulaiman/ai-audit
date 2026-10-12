@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { humanise, sar } from '../../investigation/display'
+import { humanise, sar, sidesOf } from '../../investigation/display'
 import type {
   Breakdown, HeldCause, LineComparison, MatchState, OverlapPurchase, Provisional,
   ReconPosition, Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
@@ -51,7 +51,9 @@ type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
 const SHOW_NET_POSITION = false
 const SHOW_UNLOCKS = false
 
-export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
+export function ReconciliationTab({
+  caseId, round, view, onClassifyAccounts, onOpenQuestion, onQuestionRaised,
+}: {
   caseId: string
   round: number | null
   view: ReconciliationView
@@ -59,6 +61,10 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
    *  blocker on this screen an auditor clears themselves, so it is the one
    *  that gets a button rather than a sentence. */
   onClassifyAccounts?: () => void
+  /** Opens one Investigation question - the one a relationship's gap stands behind. */
+  onOpenQuestion?: (questionId: string) => void
+  /** Called once a relationship's gap is raised as a question, so the list reloads. */
+  onQuestionRaised?: () => void
 }) {
   const sides = view.sides ?? []
 
@@ -112,7 +118,11 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
           {/* What this case's documents should agree with that the catalogue
               could not have written in advance - proposed, and counted once
               the auditor confirms it. */}
-          <Relationships caseId={caseId} />
+          <Relationships
+            caseId={caseId}
+            onOpenQuestion={onOpenQuestion}
+            onQuestionRaised={onQuestionRaised}
+          />
 
           {/* 4 - What one more document would open, withdrawn.
 
@@ -314,6 +324,10 @@ export function Side({ caseId, round, side }: {
   const gap = side.unexplainedVat === null ? null : Number(side.unexplainedVat)
   const settled = gap !== null && Math.abs(gap) < 1
   const isOverview = side.side === 'OVERVIEW'
+  // Residuals anywhere on the side, not only the headline's. A headline that
+  // agrees says nothing about the rest: case 7's purchases were headed
+  // "Reconciles" twice above two reverse-charge residuals.
+  const open = side.residuals ?? 0
 
   return (
     <section
@@ -333,8 +347,16 @@ export function Side({ caseId, round, side }: {
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">{side.reading}</p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <QuestionChip question={side.verdict.question} />
-          {gap === null ? null : (
+          {/* A question only. That the headline reconciles is the pill
+              beside it, and the two said "Reconciles" twice. */}
+          {side.verdict.question === 'RECONCILED' ? null : (
+            <QuestionChip question={side.verdict.question} />
+          )}
+          {(gap === null || settled) && open > 0 ? (
+            <span className="inline-flex items-center rounded-full bg-rose-50 px-3 py-1 text-xs font-medium text-rose-700 ring-1 ring-rose-200 ring-inset">
+              {open === 1 ? '1 residual to account for' : `${open} residuals to account for`}
+            </span>
+          ) : gap === null ? null : (
             <span
               className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ${
                 settled
@@ -675,16 +697,20 @@ function Level({ caseId, round, entry }: {
   // as a result.
   if (entry.unexplained === null) return <Undrawn entry={entry} />
 
+  // Headed by the documents where the pair is not a declaration and a
+  // reconstruction: a trial balance figure headed "Declared" called the books
+  // a declaration.
+  const [first, second] = sidesOf(entry)
   const steps: { name: FigureName; label: string; value: string | null; source: string }[] = [
     {
       name: 'declared',
-      label: overlap ? 'As filed' : 'Declared',
+      label: overlap ? 'As filed' : first,
       value: entry.declared,
       source: entry.declaredSource,
     },
     {
       name: 'reconstructed',
-      label: overlap ? 'Each purchase once' : 'Reconstructed',
+      label: overlap ? 'Each purchase once' : second,
       value: entry.reconstructed,
       source: entry.reconstructedSource,
     },

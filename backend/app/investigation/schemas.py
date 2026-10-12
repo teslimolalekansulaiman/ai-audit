@@ -649,8 +649,19 @@ class RuleResultOut(Model):
     severity: Severity
     records_evaluated: int
     records_affected: int
+    #: What one of ``records_affected`` is: a row, a pair, a missing column, a
+    #: gap. The screen counts them in this word.
+    unit: str = "row"
     amount_affected: Decimal | None
     vat_impact: Decimal | None
+    #: The tax at stake only if the question the check raises is answered one
+    #: way. Shown as that, beside a measured figure and never as one.
+    conditional_vat: Decimal | None = None
+    #: The lines it took issue with, where it named a line for every finding
+    #: and there are few enough to list. What lets a screen see that a check
+    #: and a cause above it are the same lines, found twice. Empty otherwise -
+    #: an empty list says nothing about the lines, only that none were listed.
+    line_ids: list[str] = []
     metrics: dict
     skipped_reason: str | None
     summary: str
@@ -734,6 +745,10 @@ class RuleExceptionOut(Model):
     #: a bank statement. Absent for what is not a line - an account, a group of
     #: lines, the file as a whole - which the reference and figures describe.
     line: ExceptionLineOut | None = None
+    #: The other lines it is about, where it is about more than one - the
+    #: earlier invoice of a pair, the other rows carrying a repeated reference -
+    #: so the screen can show them together rather than one of them alone.
+    with_lines: list[ExceptionLineOut] = []
 
 
 class ValidationSection(Model):
@@ -1155,6 +1170,10 @@ class ConsolidatedIssueOut(Model):
     references: list[str] = []
     #: The exception ids underneath, so a decision can be applied to all at once.
     member_ids: list[uuid.UUID] = []
+    #: The lines it is about, where every member names one. What lets a screen
+    #: see that a check listed beneath it took issue with the same lines - the
+    #: same cause found twice, once by each engine.
+    line_ids: list[str] = []
 
 
 class IssueDecision(BaseModel):
@@ -1331,6 +1350,10 @@ class ReconGuidanceOut(Model):
     #: Provisions the result may engage. Never a citation on a finding by
     #: itself: the law does not say "reconcile document A to document B".
     legal: list[str] = []
+    #: What the two figures are, as their columns are headed, where they are
+    #: not a declaration and a reconstruction - the trial balance is neither.
+    #: Empty where they are.
+    sides: list[str] = []
 
 
 class ProvisionalOut(Model):
@@ -1374,6 +1397,11 @@ class ReconciliationOut(Model):
     unexplained: Decimal | None
     declared_source: str
     reconstructed_source: str
+    #: What the two figures are, as their columns are headed, as the round
+    #: recorded them. Empty on a round stored before they were kept, and where
+    #: they are a declaration and a reconstruction; the catalogue's names in
+    #: :attr:`guidance` stand in on the first.
+    sides: Annotated[list[str], BeforeValidator(lambda v: v or [])] = []
     #: The accounts this was drawn from, as the chart names them. What a request
     #: about this comparison names, so the taxpayer knows which ones to open.
     references: list[str] = []
@@ -1710,6 +1738,13 @@ class ReconciliationSideOut(Model):
     #: The net difference this side leaves unexplained, at the tax level, which
     #: is the only level that is money.
     unexplained_vat: Decimal | None = None
+    #: How many residuals drawn on this side someone has to account for - its
+    #: own comparisons', and any part of its pictures measured by a comparison
+    #: on another side. What decides whether the side may be headed
+    #: "Reconciles": a headline that agrees says nothing about the rest of the
+    #: side, and case 7's purchases read "Reconciles" twice above two
+    #: reverse-charge residuals.
+    residuals: int = 0
     entries: list[ReconciliationOut] = []
 
 

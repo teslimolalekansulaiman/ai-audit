@@ -25,7 +25,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { sar } from '../../investigation/display'
+import { direction, sar } from '../../investigation/display'
 import type { ReadingQuestion, ReadingWording, ReadingWordingsView } from '../../investigation/types'
 import { Chip, Notice } from './primitives'
 
@@ -48,7 +48,6 @@ function groupOf(label: string): string {
  * Read off the text rather than the case or the taxpayer, because one register
  * can carry both and the row has to flow the way its own words do.
  */
-const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 
 /** How many of a group to draw before the rest go behind a count. */
 const SHOWN = 15
@@ -351,7 +350,7 @@ function Wording({
 }) {
   // The row flows the way its own words do. Anything else puts the wording at
   // one edge and the figure that ranks it at the other.
-  const rtl = RTL.test(row.wording)
+  const rtl = direction(row.wording) === 'rtl'
   return (
     <li className="px-3 py-3" dir={rtl ? 'rtl' : 'ltr'}>
       <div className="flex flex-wrap items-start justify-between gap-3">

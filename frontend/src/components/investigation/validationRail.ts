@@ -30,9 +30,62 @@ export type ValidationFilter = Tab | 'all'
 
 /** A cause awaiting a decision, a fact about a file, or one check's verdict. */
 export type ValidationRow =
-  | { kind: 'decision'; id: string; issue: ConsolidatedIssue }
+  | {
+      kind: 'decision'; id: string; issue: ConsolidatedIssue
+      /** The checks that took issue with exactly this cause's lines - the same
+          finding reached a second time, shown under it rather than beside it. */
+      alsoRaisedBy?: RuleResult[]
+    }
   | { kind: 'observation'; id: string; group: string; observation: DocumentObservation }
   | { kind: 'check'; id: string; group: string; result: RuleResult }
+
+/** A set of lines as one comparable key. Empty where none were listed. */
+function linesKey(ids: string[] | undefined): string {
+  return ids && ids.length > 0 ? [...ids].sort().join('|') : ''
+}
+
+/**
+ * Which of a document's failing checks took issue with exactly the lines of a
+ * cause filed under the same document, by that cause.
+ *
+ * Case 7 listed the twelve car rentals twice - "Recoverable VAT on a blocked
+ * purchase" from one engine, "Purchases whose description suggests the input
+ * VAT is blocked" from the other, the same twelve lines and the same SAR
+ * 6,458.35 - and an auditor read it as the platform counting one thing twice,
+ * which it was. The same lines are one finding however many checks reached
+ * them. A check reaching some of them, or more, is a different finding and
+ * stays where it is; nothing is folded on a resemblance.
+ */
+export function foldedChecks(
+  issues: ConsolidatedIssue[],
+  results: RuleResult[],
+): Map<string, RuleResult[]> {
+  const byLines = new Map<string, ConsolidatedIssue>()
+  for (const issue of issues) {
+    const key = linesKey(issue.lineIds)
+    if (key) byLines.set(key, issue)
+  }
+  const folded = new Map<string, RuleResult[]>()
+  for (const result of results) {
+    if (result.status !== 'WARNING' && result.status !== 'EXCEPTION') continue
+    const key = linesKey(result.lineIds)
+    const issue = key ? byLines.get(key) : undefined
+    if (!issue) continue
+    folded.set(issue.key, [...(folded.get(issue.key) ?? []), result])
+  }
+  return folded
+}
+
+/** How many failing checks are shown under a cause rather than on their own. */
+export function foldedCount(sections: ValidationSection[], issues: ConsolidatedIssue[]): number {
+  let total = 0
+  for (const section of sections) {
+    if (!section.documentKind) continue
+    const here = issues.filter((issue) => issue.documentKind === section.documentKind)
+    for (const checks of foldedChecks(here, section.results).values()) total += checks.length
+  }
+  return total
+}
 
 export interface ValidationGroup {
   key: string
@@ -110,22 +163,25 @@ export function validationGroups(
           observation,
         }
       })
+    // Only a section that names a document takes any causes. Some sections
+    // test the file as a whole and carry no document kind, and matching on the
+    // empty string would pour every cross-document comparison into whichever
+    // of those came first.
+    const causes = section.documentKind ? (under.get(section.documentKind) ?? []) : []
+    const folded = foldedChecks(causes, section.results)
+    const underACause = new Set([...folded.values()].flat())
     const rows: ValidationRow[] = [
       ...about,
       // Above this section's checks: a cause is a decision waiting, and the
       // checks under it are how it was found.
-      //
-      // Only a section that names a document takes any. Some sections test the
-      // file as a whole and carry no document kind, and matching on the empty
-      // string would pour every cross-document comparison into whichever of
-      // those came first.
-      ...(section.documentKind ? (under.get(section.documentKind) ?? []) : []).map((issue) => ({
+      ...causes.map((issue) => ({
         kind: 'decision' as const,
         id: `i:${issue.key}`,
         issue,
+        alsoRaisedBy: folded.get(issue.key) ?? [],
       })),
       ...section.results
-        .filter((result) => belongs(result.status, tab))
+        .filter((result) => belongs(result.status, tab) && !underACause.has(result))
         .map((result) => ({
           kind: 'check' as const,
           id: `c:${section.key}:${result.ruleCode}`,

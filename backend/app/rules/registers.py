@@ -932,6 +932,9 @@ def _register_rules(
                 vat_impact=sum_money(r.vat_charged for r in rows[1:]),
                 row_id=rows[0].row_id,
                 dataset_id=view.dataset_id,
+                # Every row carrying the reference, so the screen shows what
+                # they disagree about rather than the first of them alone.
+                with_rows=tuple(r.row_id for r in rows[1:]),
             )
             for rows, disagrees in found.conflicting
         ]
@@ -948,6 +951,7 @@ def _register_rules(
                     vat_impact=sum_money(r.vat_charged for r in rows[1:]),
                     row_id=rows[0].row_id,
                     dataset_id=view.dataset_id,
+                    with_rows=tuple(r.row_id for r in rows[1:]),
                 )
                 for rows in found.identical
             )
@@ -966,12 +970,14 @@ def _register_rules(
             )
         return RuleOutcome(
             RuleStatus.EXCEPTION,
-            f"{len(exceptions)} reference(s) appear on rows that are not lines of one invoice.",
+            f"{len(exceptions)} reference(s) appear on rows that are not lines of one invoice. "
+            "Each is listed with every row that carries it.",
             records_evaluated=len(view.rows),
             exceptions=exceptions,
             amount_affected=sum_money(e.amount for e in exceptions),
             vat_impact=sum_money(e.vat_impact for e in exceptions),
             metrics=metrics,
+            unit="reference",
         )
 
     @rule(
@@ -1472,7 +1478,7 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
                     "article_50_limb": limb,
                     "article_50_limb_label": article_50.label_for(limb),
                     "article_50_exception": (found.exception if (found := article_50.limb(limb)) else ""),
-                    "status": "INDICATOR ONLY",
+                    "status": "Indicator only, not a conclusion",
                 },
                 amount=r.amount_excl_vat,
                 vat_impact=r.vat_charged,

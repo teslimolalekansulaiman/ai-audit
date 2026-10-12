@@ -28,12 +28,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import { investigationApi } from '../../investigation/api'
-import { sar } from '../../investigation/display'
+import { direction, sar } from '../../investigation/display'
 import type { ActivityProfile as Profile, ActivityProfiles } from '../../investigation/types'
 import { Notice } from './primitives'
 
 /** Whether a group name is written right to left. Read off the text itself. */
-const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 
 export function ActivityProfilePanel({ caseId }: { caseId: string }) {
   const [view, setView] = useState<ActivityProfiles | null>(null)
@@ -144,7 +143,7 @@ function Side({
                   className={`min-w-0 truncate text-xs ${
                     slice.placed ? 'text-slate-800' : 'text-slate-500 italic'
                   }`}
-                  dir={RTL.test(slice.label) ? 'rtl' : 'ltr'}
+                  dir={direction(slice.label)}
                   title={slice.label}
                 >
                   {slice.label}

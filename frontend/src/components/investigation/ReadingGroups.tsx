@@ -43,7 +43,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import { investigationApi } from '../../investigation/api'
-import { count, sar } from '../../investigation/display'
+import { count, direction, sar } from '../../investigation/display'
 import type {
   DocumentKindOption,
   GroupMember,
@@ -114,7 +114,6 @@ const VERDICT_LABELS: Record<string, string> = Object.fromEntries(
 )
 
 /** Whether a wording is written right to left. Read off the text itself. */
-const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 
 /** How many rows to draw before the rest go behind a count. */
 const SHOWN = 12
@@ -564,6 +563,9 @@ function quotesOf(group: ReadingGroup, accounts: boolean): { shown: Quote[]; mor
  * put in its mouth, is the invented basis the platform refuses everywhere.
  */
 function readerOn(group: ReadingGroup): { text: string; about: string } | null {
+  // No reader saw these: the engine's note that there is nothing to read is
+  // not the reader's to have said.
+  if (group.key === 'UNDESCRIBED') return null
   const live = group.members.filter((member) => !member.excludedByAuditor && member.reason)
   if (live.length === 0) return null
   const reasons = new Set(live.map((member) => member.reason))
@@ -583,6 +585,11 @@ function proposalOf(
   }
   if (group.key === 'UNREAD') {
     return { label: 'Waiting for the reader', tone: 'bg-slate-100 text-slate-600 ring-slate-200' }
+  }
+  // Lines with nothing to read are not waiting for anything: the reader will
+  // never reach them, and only an answer or the taxpayer can place them.
+  if (group.key === 'UNDESCRIBED') {
+    return { label: 'Nothing to read', tone: 'bg-slate-100 text-slate-600 ring-slate-200' }
   }
   if (mode === 'classify') {
     return group.approvable
@@ -821,7 +828,7 @@ function PileCard({
               key={`${quote.reference}|${quote.text}`}
               className="inline-flex max-w-full flex-col gap-px rounded-xl border border-sand-rule bg-sand-paper px-3 py-1.5"
             >
-              <span dir={RTL.test(quote.text) ? 'rtl' : 'ltr'} className="text-sm leading-relaxed text-slate-900">
+              <span dir={direction(quote.text)} className="text-sm leading-relaxed text-slate-900">
                 {quote.text}
               </span>
               <span className="text-[11px] text-slate-500">
@@ -844,7 +851,7 @@ function PileCard({
           <span className="font-semibold text-slate-900">The reader{reader.about ? ', on ' : ': '}</span>
           {reader.about ? (
             <>
-              <span dir={RTL.test(reader.about) ? 'rtl' : 'ltr'} className="font-medium text-slate-900">
+              <span dir={direction(reader.about)} className="font-medium text-slate-900">
                 {reader.about}
               </span>
               <span className="font-semibold text-slate-900">: </span>
@@ -856,6 +863,11 @@ function PileCard({
         <p className="text-[13px] leading-relaxed text-slate-600">
           Nothing has read these yet. The reader starts on its own when this tab opens; you can also
           answer the pile yourself, and your answer is recorded as yours.
+        </p>
+      ) : group.key === 'UNDESCRIBED' ? (
+        <p className="text-[13px] leading-relaxed text-slate-600">
+          These lines state no description, so there is nothing for the reader to read. Answer the
+          pile from what else the lines show, or ask the taxpayer what was bought.
         </p>
       ) : null}
 
@@ -1238,15 +1250,15 @@ function Row({
         <td className="max-w-[12rem] truncate px-2 py-1.5 align-top" title={member.counterparty}>
           {member.counterparty || '-'}
         </td>
-        <td
-          className="max-w-[20rem] px-2 py-1.5 align-top"
-          dir={RTL.test(member.description) ? 'rtl' : 'ltr'}
-        >
-          <span className="line-clamp-2">{member.description || '-'}</span>
+        <td className="max-w-[20rem] px-2 py-1.5 align-top">
+          {/* Each part its own way: an Arabic description above an English
+              note about it. Set on the cell, the note took the description's
+              direction and came out scrambled. */}
+          <span className="line-clamp-2" dir={direction(member.description)}>{member.description || '-'}</span>
           {/* Why the reading put it here, in the reader's words. The evidence
               behind the classification, beside the classification. */}
           {member.reason ? (
-            <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-400">
+            <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-400" dir={direction(member.reason)}>
               {member.reason}
             </span>
           ) : null}

@@ -124,6 +124,11 @@ def same_amount_two_suppliers(ctx: RuleContext) -> RuleOutcome:
                     },
                     amount=amount,
                     row_id=cluster[0].row_id,
+                    # Every invoice of the amount, so the screen draws them
+                    # together. Shown one at a time, three findings of one
+                    # amount each read as three unrelated invoices of three
+                    # different amounts.
+                    with_rows=tuple(row.row_id for row in cluster[1:]),
                     dataset_id=view.dataset_id,
                 )
             )
@@ -145,4 +150,5 @@ def same_amount_two_suppliers(ctx: RuleContext) -> RuleOutcome:
         exceptions=exceptions,
         conditional_vat=at_stake,
         metrics={**scope, "vat_if_one_piece_of_work": str(at_stake)},
+        unit="amount",
     )

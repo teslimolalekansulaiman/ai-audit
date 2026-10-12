@@ -352,7 +352,16 @@ export interface InvestigationSummary {
 export interface RuleResult {
   ruleCode: string; ruleName: string; category: string; status: RuleStatus; severity: Severity
   recordsEvaluated: number; recordsAffected: number
+  /** What one of `recordsAffected` is - row, pair, column, gap, reference,
+      group, transaction - so the count is said in the word true of it. */
+  unit: string
   amountAffected: string | null; vatImpact: string | null
+  /** The tax at stake only if the question the check raises is answered one
+      way - two suppliers' identical milestones being one piece of work. */
+  conditionalVat?: string | null
+  /** The lines it took issue with, where every finding named one and there
+      were few enough to list. How a screen sees two entries are one cause. */
+  lineIds?: string[]
   metrics: Record<string, string>; skippedReason: string | null; summary: string
   /**
    * What a limitation of the file says about this finding - established before
@@ -431,6 +440,9 @@ export interface RuleExceptionRow {
   /** Absent where the exception is not about one line - an account, a group
       of lines, the file as a whole. */
   line: ExceptionLine | null
+  /** The other lines it is about, where it is about more than one: the
+      earlier invoice of a pair, the other rows carrying a repeated reference. */
+  withLines: ExceptionLine[]
 }
 
 export interface ValidationSection {
@@ -694,6 +706,8 @@ export interface ConsolidatedIssue {
   restedOn: string[]
   references: string[]
   memberIds: string[]
+  /** The lines it is about, where every member names one. */
+  lineIds?: string[]
 }
 
 /** One canonical field, and how much of it the file supplied. */
@@ -773,6 +787,9 @@ export interface ReconGuidance {
   nextStep: string
   requestIfUnresolved: string
   legal: string[]
+  /** What the two figures are, where they are not a declaration and a
+      reconstruction - a trial balance is neither. Empty where they are. */
+  sides?: string[]
 }
 /** One line of a comparison's position: what one source contributed. */
 export interface ReconPositionRow {
@@ -858,6 +875,9 @@ export interface Reconciliation {
   explained: string | null
   unexplained: string | null
   declaredSource: string; reconstructedSource: string; items: ReconciliationItem[]
+  /** What the two figures are, as the round recorded them, where they are not
+      a declaration and a reconstruction. Empty on rounds stored before. */
+  sides?: string[]
   /**
    * The accounts this comparison was drawn from, as the chart names them.
    *
@@ -1125,6 +1145,9 @@ export interface ReconciliationSide {
   attribution: Attribution | null
   /** What this side leaves unexplained at the comparison that stands for it. */
   unexplainedVat: string | null
+  /** How many residuals drawn on this side someone has to account for, its
+      own and any part of its pictures measured on another side. */
+  residuals?: number
   entries: Reconciliation[]
   /** Every closed loop of sources this side makes. Empty on the net position
    *  and on cash, which is a statement rather than an omission: nothing joins
@@ -3277,6 +3300,39 @@ export interface Relationship {
   skippedReason: string
   /** "round N" where the round recorded it, "now" where it was measured for this view. */
   measuredIn: string
+  /**
+   * The comparison on the reconciliation screen measuring these same two
+   * figures, where one does. The gap is then that comparison's to ask about.
+   */
+  sameAs: RelationshipSameAs | null
+  /** The question in Investigation this gap stands behind, where one does. */
+  raised: RelationshipQuestion | null
+  /** What an ask about it is drafted from: both sides, their figures, the gap. */
+  askedAbout: string
+  /** The accounts it names, as the file names them. */
+  references: string[]
+  /** The documents the proposal said would settle it. */
+  settledBy: DocumentKindOption[]
+  /** Confirmed, leaving something, and measured by no comparison above. */
+  askable: boolean
+  /** As askable, once the case has run a round, and asked about nowhere in Investigation. */
+  raisable: boolean
+}
+
+export interface RelationshipSameAs {
+  kind: string
+  label: string
+  /** Which side of the reconciliation screen it is under. */
+  side: string
+  unexplained: string
+}
+
+export interface RelationshipQuestion {
+  id: string
+  statement: string
+  state: HypothesisState
+  /** 'raised' - filed under this relationship; 'figure' - the investigator's question stating its gap. */
+  how: 'raised' | 'figure'
 }
 
 export interface RelationshipVocabulary {
@@ -3289,6 +3345,8 @@ export interface RelationshipVocabulary {
 export interface RelationshipsView {
   relationships: Relationship[]
   vocabulary: RelationshipVocabulary
+  /** Whether a further round can run. A case runs two and no third. */
+  roundsLeft: boolean
 }
 
 /** A count of lines stating one value of a column, for a supplier. */

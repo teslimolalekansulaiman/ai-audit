@@ -37,7 +37,7 @@ from ..rules.recon_runner import run as run_reconciliations
 from ..rules.registry import RuleContext, get_rule
 from ..rules.rulebook import Phase, Rulebook, fault_of, rulebook
 from ..rules.transactions import Comparison
-from ..rules.triangle import Triangle, triangle
+from ..rules.triangle import Triangle, in_a_sentence, triangle
 from . import (
     basis_service,
     citing,
@@ -119,7 +119,9 @@ from .models import (
     VatReturnBox,
 )
 from .orchestrator import build_rule_context, datasets_read_by, ran_on_proposals, reads_what_is_current
-from .shapes import DrawnSplit, Stored, shapes_for, splits_for
+from .recon_labels import BRIDGE_LABELS as _BRIDGE_LABELS
+from .recon_labels import SIDE_LABELS as _SIDE_LABELS
+from .shapes import DrawnSplit, Stored, measured_elsewhere, shapes_for, splits_for
 from .sla import AUDIENCE_LABELS, Ladder, Tone
 
 #: The document behind each parsed dataset, for reporting what is missing.
@@ -828,7 +830,55 @@ async def _completeness(
     )
 
 
-def _result_out(row) -> S.RuleResultOut:
+#: How many lines a check may list for the screen to compare against a cause.
+#: Beyond it nothing is listed: the comparison is between findings an auditor
+#: reads one by one, and a check raising thousands is not one of those.
+_LISTED_LINES = 500
+
+
+async def _lines_taken_issue_with(
+    session: AsyncSession, results: Sequence[RuleResult]
+) -> dict[uuid.UUID, list[str]]:
+    """Each check's lines, where every finding it raised names one.
+
+    A finding about the file rather than a line - a missing column - leaves the
+    check unlisted, because a set of lines that leaves findings out is not the
+    set the check is about.
+    """
+    if not results:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                RuleException.rule_result_id,
+                RuleException.register_row_id,
+                RuleException.bank_line_id,
+                RuleException.customs_line_id,
+                RuleException.ledger_account_id,
+                RuleException.with_lines,
+            ).where(RuleException.rule_result_id.in_([r.id for r in results]))
+        )
+    ).all()
+    found: dict[uuid.UUID, set[str]] = {}
+    unlisted: set[uuid.UUID] = set()
+    for result_id, register_row, bank_line, customs_line, ledger_account, with_lines in rows:
+        own = register_row or bank_line or customs_line or ledger_account
+        if own is None:
+            unlisted.add(result_id)
+            continue
+        named = found.setdefault(result_id, set())
+        named.add(str(own))
+        for entry in with_lines or []:
+            if isinstance(entry, dict) and entry.get("id"):
+                named.add(str(entry["id"]))
+    return {
+        result_id: sorted(named)
+        for result_id, named in found.items()
+        if result_id not in unlisted and len(named) <= _LISTED_LINES
+    }
+
+
+def _result_out(row, line_ids: list[str] | None = None) -> S.RuleResultOut:
     """One stored result, with its rule's statement of what it checks.
 
     Looked up rather than stored, because it is a property of the rule and not
@@ -839,6 +889,7 @@ def _result_out(row) -> S.RuleResultOut:
     from ..rules.registry import get_rule
 
     out = S.RuleResultOut.model_validate(row, from_attributes=True)
+    out.line_ids = list(line_ids or [])
     rule = get_rule(row.rule_code)
     if rule is not None:
         out.what_is_checked = rule.spec.what_is_checked
@@ -940,6 +991,8 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
     # after the round would otherwise put its own count under the round's
     # verdicts - an earlier round reporting it examined invoices it never saw.
     read = {dataset.kind: dataset for dataset in await datasets_read_by(session, round_.id)}
+    raised = [r for r in results if r.status in (RuleStatus.WARNING, RuleStatus.EXCEPTION)]
+    lines = await _lines_taken_issue_with(session, raised)
     sections: list[S.ValidationSection] = []
     for key, label, category, dataset_kind in _SECTIONS:
         subset = [r for r in results if r.category is category]
@@ -965,7 +1018,7 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
                 warnings=sum(1 for r in subset if r.status is RuleStatus.WARNING),
                 exceptions=sum(1 for r in subset if r.status is RuleStatus.EXCEPTION),
                 not_run=sum(1 for r in subset if r.status is RuleStatus.NOT_RUN),
-                results=[_result_out(r) for r in subset],
+                results=[_result_out(r, lines.get(r.id)) for r in subset],
             )
         )
 
@@ -1236,7 +1289,10 @@ async def reconciliation_view(
             *([_triangle_out(found)] if found is not None else []),
             *(_triangle_out(shape) for shape in shapes_for(side.side, attached, stored)),
         ]
-        side.splits = [_split_out(fork) for fork in splits_for(side.side, attached, stored)]
+        forks = splits_for(side.side, attached, stored)
+        side.splits = [_split_out(fork) for fork in forks]
+        side.residuals, tail = open_on_side(side.side, side.entries, forks)
+        side.reading += tail
 
         # What accounts for the difference, tested against the rows rather than
         # asserted. Taken from the tax bridge: the tax is the money, and the
@@ -1354,6 +1410,7 @@ def _guidance(kind: ReconciliationKind) -> S.ReconGuidanceOut:
         next_step=spec.next_step,
         request_if_unresolved=spec.request_if_unresolved,
         legal=list(spec.legal),
+        sides=list(spec.sides or ()),
     )
 
 
@@ -1662,78 +1719,6 @@ _HEADLINE: dict[ReconciliationSide, ReconciliationKind] = {
 #: catalogue declares rather than in the order the round happened to store.
 _CATALOGUE_ORDER: dict[ReconciliationKind, int] = {spec.kind: index for index, spec in enumerate(CATALOGUE)}
 
-#: Named for what the comparison puts side by side, in plain words.
-#:
-#: They used to be named as the return names them - "output tax", "input tax",
-#: "the consideration" - on the reasoning that an auditor should meet the same
-#: words here as on the form in front of them. An auditor reading the screen
-#: said the opposite: the labels obscured which of the two rows was the money
-#: and which was the tax on it, which is the only thing the pair is there to
-#: separate. The return's own wording has not been lost; it is on the source
-#: line under each figure, where it says which box the number came from.
-_SIDE_LABELS: dict[ReconciliationSide, str] = {
-    ReconciliationSide.OVERVIEW: "Net tax position",
-    ReconciliationSide.SALES: "Sales: the total, and the VAT on it",
-    ReconciliationSide.PURCHASES: "Purchases: the total, and the VAT on them",
-    ReconciliationSide.BORDER: "Goods across the border",
-    ReconciliationSide.BOOKS: "The books against the declaration",
-    ReconciliationSide.CASH: "The money as the bank recorded it",
-}
-
-#: What each bridge is called, in the words the return and the law use.
-_BRIDGE_LABELS: dict[ReconciliationKind, str] = {
-    ReconciliationKind.NET_VAT: "Net tax due or reclaimable",
-    ReconciliationKind.SALES: "Total sales, excluding VAT",
-    ReconciliationKind.OUTPUT_VAT: "VAT charged on sales",
-    ReconciliationKind.PURCHASE: "Total purchases, excluding VAT",
-    ReconciliationKind.INPUT_VAT: "VAT paid on purchases",
-    ReconciliationKind.IMPORT_VAT_VS_RETURN: "Import VAT at the border",
-    ReconciliationKind.IMPORTS_VALUE_VS_RETURN: "Imports declared at the border",
-    ReconciliationKind.IMPORTS_PAID_VS_RETURN: "Imports with VAT paid at customs",
-    ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "Imports with VAT deferred to the return",
-    ReconciliationKind.IMPORTS_VS_PURCHASES: "Import declarations against the purchase records",
-    ReconciliationKind.EXPORTS_VS_RETURN: "Exports against the return's export box",
-    ReconciliationKind.EXPORTS_VS_SALES: "Exports against the sales register",
-    ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS: (
-        "The taxpayer's export listing against the declarations customs cleared"
-    ),
-    ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES: (
-        "The taxpayer's export listing against their sales register"
-    ),
-    ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS: (
-        "The taxpayer's import listing against the declarations customs cleared"
-    ),
-    ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: (
-        "The taxpayer's import listing against their purchase register"
-    ),
-    ReconciliationKind.BOOKS_REVENUE: "Revenue in the books",
-    ReconciliationKind.BOOKS_REVENUE_VS_RETURN: "What the books earned, against the return",
-    ReconciliationKind.BOOKS_OUTPUT_VAT: "The output VAT control account",
-    ReconciliationKind.BOOKS_INPUT_VAT: "The input VAT control account",
-    ReconciliationKind.BOOKS_NET_VAT: "The net VAT position in the books",
-    ReconciliationKind.BOOKS_FIXED_ASSETS: "Capital imports and fixed assets",
-    ReconciliationKind.BOOKS_INVENTORY: "Purchases, inventory and cost of sales",
-    ReconciliationKind.BOOKS_INVENTORY_VS_SALES: "Stock released against supplies declared",
-    ReconciliationKind.BOOKS_RECEIVABLES: "Customers billed against supplies declared",
-    ReconciliationKind.BOOKS_OTHER_INCOME: "Other income and its treatment",
-    ReconciliationKind.BANK_RECEIPTS_VS_SALES: "Customer receipts against revenue",
-    ReconciliationKind.BANK_RECEIPTS_VS_RETURN: "Customer receipts against declared sales",
-    ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "Supplier payments against purchases",
-    # Named for what each one reads, not for the subject they share. Left as
-    # "Reverse-charge purchases", this one was a bare prefix of the listing
-    # comparison below it, two rows apart on the same side - and the one that
-    # is permanently held for want of a treatment classifier would have read as
-    # the other one broken.
-    ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "Reverse-charge tax in the register",
-    ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "Purchases with restricted input tax",
-    ReconciliationKind.OUT_OF_PERIOD_PURCHASES: "Purchases dated outside the period",
-    ReconciliationKind.CREDIT_NOTES_VS_SALES: "Credit notes against the sales they reduce",
-    ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: "Exempt purchases against their listing",
-    ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: "Reverse-charge purchases against their listing",
-    ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: "Reverse-charge box against all its sources",
-    ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN: "Reverse-charge tax against the box",
-    ReconciliationKind.PURCHASE_POPULATION_OVERLAP: "The same purchase on more than one file",
-}
 
 #: An amount below which a difference is rounding rather than a discrepancy.
 _NOISE = Decimal("1.00")
@@ -2142,6 +2127,31 @@ def _one_level_reading(entries: list[S.ReconciliationOut], *, waiting: int = 0) 
     return lead + _undrawn_tail(entries) + _waiting_tail(waiting)
 
 
+def open_on_side(
+    side: ReconciliationSide, entries: list[S.ReconciliationOut], forks: list[DrawnSplit]
+) -> tuple[int, str]:
+    """How many residuals a side draws that someone has to account for, and what to add to its sentence.
+
+    Its own comparisons that left one, and any part of its pictures measured by
+    a comparison on another side. Case 7's border was headed "Reconciles", its
+    sentence said nothing on it left a residual to ask about, and its own
+    picture of the import regimes showed -540,847.53 in red - the deferred
+    goods, measured against box 9 on the purchases side. The part is counted
+    here as well as there, and the sentence says where it is measured.
+    """
+    elsewhere = [
+        (fork, name, leg)
+        for fork in forks
+        for name, leg in fork.parts
+        if leg.drawn and leg.agrees is False and leg.question and measured_elsewhere(side, leg)
+    ]
+    tail = "".join(
+        f" One part of “{fork.label.lower()}” differs - {in_a_sentence(name)}{measured_elsewhere(side, leg)}."
+        for fork, name, leg in elsewhere
+    )
+    return sum(1 for entry in entries if _asks(entry)) + len(elsewhere), tail
+
+
 def _asks(entry: S.ReconciliationOut) -> bool:
     """Whether this comparison left a residual somebody has to account for."""
     return (
@@ -2464,6 +2474,10 @@ async def flag_detail(
         record = next((records[kind] for kind in kinds if kind in records), None)
         if record is not None:
             reconciliation = S.ReconciliationOut.model_validate(record, from_attributes=True)
+            # Named as the reconciliation screen names it, so the issue says
+            # which document each of its figures came from in the same words.
+            reconciliation.label = _BRIDGE_LABELS.get(reconciliation.kind, reconciliation.label)
+            reconciliation.guidance = _guidance(reconciliation.kind)
 
     narratives = [
         S.NarrativeOut(
@@ -6599,6 +6613,13 @@ def _issue_out(
         rested_on=list((rested or {}).get(issue.rule_id, ())),
         references=list(issue.references),
         member_ids=[m.id for m in issue.members],
+        # Every member on a line, or none listed: a cause some of whose
+        # findings are about no line is not the same lines as anything.
+        line_ids=(
+            sorted({str(m.row_id) for m in issue.members})
+            if issue.members and all(m.row_id is not None for m in issue.members)
+            else []
+        ),
     )
 
 

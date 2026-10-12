@@ -192,7 +192,8 @@ class TestTheDepositsArriveAsGroups:
     async def test_a_line_with_no_narrative_is_its_own_answer(self, session):
         case = await _bank_case(session, deposits=[("", "1200.00", None, "")])
         groups = {g.key: g for g in await receipts_service.groups(session, case.id)}
-        member = groups["UNREAD"].members[0]
+        # Its own pile, and not "Not yet read": nothing will ever read it.
+        member = groups["UNDESCRIBED"].members[0]
         assert "no narrative" in member.reason
 
     async def test_the_money_is_the_statements_and_no_tax_is_invented(self, session):

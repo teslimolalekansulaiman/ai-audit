@@ -188,8 +188,8 @@ def _structure(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             ExceptionRecord(
                 reference=f"Missing column: {_readable(name)}",
                 computed={
-                    "field": name,
-                    "state": "ABSENT",
+                    "field": _readable(name),
+                    "state": "Absent from the file",
                     "consequence": "Checks reading this field cannot run against this file.",
                 },
                 dataset_id=view.dataset_id,
@@ -200,7 +200,7 @@ def _structure(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
                 reference=f"Column not read: {header}",
                 computed={
                     "header": header,
-                    "state": "UNMAPPED",
+                    "state": "Read by no check",
                     "consequence": (
                         "No canonical field was bound to this column, so nothing here examines it."
                     ),
@@ -221,6 +221,7 @@ def _structure(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             records_evaluated=len(view.lines),
             exceptions=exceptions,
             metrics=metrics,
+            unit="column",
         )
 
     return check
@@ -276,6 +277,9 @@ def _duplicates(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
                     amount=duplicated,
                     vat_impact=vat or None,
                     row_id=lines[1].row_id,
+                    # The line it repeats, and any further repeats, drawn
+                    # together with it.
+                    with_rows=(lines[0].row_id, *(line.row_id for line in lines[2:])),
                     dataset_id=view.dataset_id,
                 )
             )
@@ -288,6 +292,7 @@ def _duplicates(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             exceptions=exceptions,
             amount_affected=exposure,
             metrics={"duplicated_declarations": str(len(exceptions)), "value_repeated": str(exposure)},
+            unit="declaration",
         )
 
     return check
@@ -1626,7 +1631,7 @@ def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
                     "customs_value": str(line.customs_value),
                     "import_vat": str(line.import_vat) if line.import_vat is not None else "not stated",
                     "regime": _REGIME_SAID[import_regime(line)],
-                    "status": "READ AND AGREED",
+                    "status": "Read and agreed",
                 },
                 amount=line.customs_value,
                 vat_impact=line.import_vat,

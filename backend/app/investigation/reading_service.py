@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from decimal import Decimal
 from enum import StrEnum
 
@@ -568,7 +569,10 @@ async def groups(
             continue
         members.append(
             (
-                member(row, reason="The line carries no description, so nothing can read it."),
+                replace(
+                    member(row, reason="The line carries no description, so nothing can read it."),
+                    undescribed=True,
+                ),
                 None,
             )
         )

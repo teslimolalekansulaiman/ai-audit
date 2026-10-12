@@ -1725,6 +1725,17 @@ async def invoke(
         call = ToolCall(tool=name, arguments=args, ok=False, error=str(error))
     except (InvalidOperation, DivisionByZero, ValueError) as error:
         call = ToolCall(tool=name, arguments=args, ok=False, error=f"{type(error).__name__}: {error}")
+    except (TypeError, LookupError, AttributeError) as error:
+        # Arguments in a shape the handler did not expect: a sentence where it
+        # takes an object, a name where it takes a list. One of these leaving
+        # here once ended a whole investigation over one misshapen look; the
+        # model can ask again properly, and the error stays on the record.
+        call = ToolCall(
+            tool=name,
+            arguments=args,
+            ok=False,
+            error=f"The arguments were not in the shape this takes - {type(error).__name__}: {error}",
+        )
     else:
         call = ToolCall(tool=name, arguments=args, ok=True, result=result)
 

@@ -90,6 +90,11 @@ class Bridge:
     #: anything, which is why they are not items: an item explains the
     #: residual, and these explain only how the reconstructed side was built.
     position: dict = field(default_factory=dict)
+    #: What the two figures are, as their columns are headed, where this
+    #: builder knows better than the catalogue - the declarations against the
+    #: purchase records stand on opposite sides depending on whether they
+    #: could be matched. None takes the catalogue's.
+    sides: tuple[str, str] | None = None
     #: Which way a difference has to fall before it is worth a question, where
     #: that depends on what the case holds rather than on the comparison alone.
     #: None takes the catalogue's. A box that declares two kinds of supply can

@@ -91,6 +91,8 @@ export function AnalysisTab({
   const [error, setError] = useState<string | null>(null)
   /** Bumped when a decision lands, so the questions reload without the rest. */
   const [decided, setDecided] = useState(0)
+  /** The question another section pointed at, opened when Investigation shows. */
+  const [focusQuestion, setFocusQuestion] = useState<string | null>(null)
 
   // Overview reads across three of the four, so the whole set is loaded once
   // for the tab rather than per section. Switching sections then costs
@@ -163,7 +165,12 @@ export function AnalysisTab({
         label="Analysis sections"
         sections={ANALYSIS_SECTIONS}
         active={section}
-        onSelect={onSelectSection}
+        onSelect={(next) => {
+          // A question pointed at from another section is opened once, on
+          // arrival; coming back to Investigation later is just coming back.
+          setFocusQuestion(null)
+          onSelectSection(next)
+        }}
       />
 
       {error ? <StateNotice tone="error" title="Could not load" message={error} /> : null}
@@ -193,6 +200,11 @@ export function AnalysisTab({
               round={round}
               view={reconciliation}
               onClassifyAccounts={onClassifyAccounts}
+              onOpenQuestion={(id) => {
+                setFocusQuestion(id)
+                onSelectSection('investigation')
+              }}
+              onQuestionRaised={() => setDecided((n) => n + 1)}
             />
           )
           : <StateNotice tone="loading" title="Loading" message="Fetching the reconciliations." />
@@ -243,6 +255,7 @@ export function AnalysisTab({
                 view={questions}
                 kindOptions={kindOptions}
                 onRefresh={() => { setDecided((n) => n + 1); onRefresh() }}
+                focusId={focusQuestion}
               />
             ) : null}
             <InvestigationSection

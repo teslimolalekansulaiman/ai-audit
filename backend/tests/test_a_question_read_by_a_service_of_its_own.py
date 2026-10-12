@@ -44,7 +44,7 @@ from app.investigation import readings as readings_service
 from app.investigation import receipts, receipts_service
 from app.investigation.enums import DatasetKind, ParseStatus
 from app.investigation.models import BankLine, Dataset, ReceiptReading
-from app.investigation.reading_groups import UNREAD
+from app.investigation.reading_groups import UNDESCRIBED, UNREAD
 from app.models import AuditCase, CaseDocument, Taxpayer
 
 pytestmark = pytest.mark.anyio
@@ -184,10 +184,13 @@ class TestAReadingThatHasHappenedIsNotUnread:
 
         assert [(g.key, len(g.members)) for g in before] == [(g.key, len(g.members)) for g in after]
 
-    async def test_a_credit_with_no_narrative_is_the_one_thing_that_is_unread(self, session):
+    async def test_a_credit_with_no_narrative_is_the_one_thing_left_to_place(self, session):
         """Narrowing it must not blunt it. A line carrying no description has
-        not been read and nothing could read it, and that group is the whole
-        reason the heading exists."""
+        not been read and nothing could read it, so it keeps a pile of its own.
+
+        That pile is not "Not yet read": case 8's undescribed lines sat under
+        that heading marked as waiting for the reader, and no reader would ever
+        reach them. They are their own heading, and nothing is left unread."""
         case = await _case(session)
         await _statement(session, case, confirmed=False)
         dataset = await _current_statement(session, case.id)
@@ -204,8 +207,9 @@ class TestAReadingThatHasHappenedIsNotUnread:
 
         groups = {group.key: group for group in await receipts_service.groups(session, case.id)}
 
-        assert UNREAD in groups
-        assert len(groups[UNREAD].members) == 1
+        assert UNDESCRIBED in groups
+        assert len(groups[UNDESCRIBED].members) == 1
+        assert UNREAD not in groups
 
 
 async def _current_statement(session, case_id) -> Dataset:

@@ -56,7 +56,7 @@ import { RuleCard } from './ReadingsTab'
 import { Side } from './ReconciliationTab'
 import { CompletenessPanel } from './ValidationTab'
 import { CheckDetail, DecisionDetail, ObservationDetail } from './ValidationFindings'
-import { observationUnder, validationGroups } from './validationRail'
+import { foldedCount, observationUnder, validationGroups } from './validationRail'
 import type { ValidationFilter } from './validationRail'
 import type { ValidationRow } from './validationRail'
 
@@ -250,9 +250,10 @@ export function OptionBFindings({
    * "did not run 0" on the tab that exists to stop exactly that reading. */
   const lensTotals = useMemo<Record<ValidationFilter, number>>(() => {
     const parts = views?.validation.sections ?? []
-    const open = (views?.exceptions.issues ?? []).filter((issue) => issue.stillPresent).length
+    const live = (views?.exceptions.issues ?? []).filter((issue) => issue.stillPresent)
     return {
-      open: parts.reduce((n, s) => n + s.warnings + s.exceptions, 0) + open,
+      // Less the checks shown under a cause with the same lines - one finding.
+      open: parts.reduce((n, s) => n + s.warnings + s.exceptions, 0) + live.length - foldedCount(parts, live),
       passed: parts.reduce((n, s) => n + s.passed, 0),
       notRun: parts.reduce((n, s) => n + s.notRun, 0),
       all: 0,
@@ -873,6 +874,7 @@ function ValidationBox({
         caseId={caseId}
         issue={row.issue}
         members={members}
+        alsoRaisedBy={row.alsoRaisedBy}
         onDecided={onRecorded}
       />
     )

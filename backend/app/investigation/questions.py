@@ -164,12 +164,14 @@ OTHER_NON_SUPPLY = "OTHER_NON_SUPPLY"
 STATED_EXCLUSIONS: tuple[str, ...] = (INTERNAL_TRANSFER, OWNER_FUNDING, FINANCING)
 
 #: What each reads as on a screen and in a letter. The first three are the
-#: rule's words; the fourth says plainly that the rule does not name it.
+#: rule's words; the fourth says plainly that it is none of them. Not by naming
+#: the rule: "not an exclusion rule 22 names" was the platform's schedule
+#: talking, on a screen an auditor reads and in a letter a taxpayer does.
 EXCLUSION_LABELS: dict[str, str] = {
     INTERNAL_TRANSFER: "Inter-account transfers",
     OWNER_FUNDING: "Owners' deposits",
     FINANCING: "Financing",
-    OTHER_NON_SUPPLY: "Not payment for a supply, and not an exclusion rule 22 names",
+    OTHER_NON_SUPPLY: "Other receipts that are not payment for a supply",
 }
 
 # ---------------------------------- which business a deposit paid for a supply of

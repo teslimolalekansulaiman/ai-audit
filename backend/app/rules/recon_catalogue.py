@@ -298,6 +298,12 @@ class ReconSpec:
     #: their residuals again, combined. Such a residual is read beside its
     #: components and never raised as an issue of its own.
     derived_from: tuple[ReconciliationKind, ...] = ()
+    #: What the two figures are, as the columns over them are headed, where the
+    #: pair is not a declaration put against a reconstruction. A books
+    #: comparison headed its trial balance figure "Declared" - the books are
+    #: not a declaration - and its return figure "Reconstructed", which nothing
+    #: rebuilt. Named for the documents, in the order the figures are stored.
+    sides: tuple[str, str] | None = None
 
 
 #: The two registers against the return. The oldest comparisons on the platform
@@ -681,6 +687,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.EXPORTS_VS_SALES,
+        sides=("Sales register", "Export declarations"),
         title="Export declarations against the sales register",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.CUSTOMS_EXPORT, DatasetKind.SALES_REGISTER}),
@@ -711,6 +718,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS,
+        sides=("Export listing", "Export declarations"),
         title="The taxpayer's export listing against the declarations customs cleared",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_EXPORTS, DatasetKind.CUSTOMS_EXPORT}),
@@ -740,6 +748,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES,
+        sides=("Export listing", "Sales register"),
         title="The taxpayer's export listing against their sales register",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_EXPORTS, DatasetKind.SALES_REGISTER}),
@@ -764,6 +773,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS,
+        sides=("Import listing", "Import declarations"),
         title="The taxpayer's import listing against the declarations customs cleared",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_IMPORTS, DatasetKind.CUSTOMS_IMPORT}),
@@ -788,6 +798,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES,
+        sides=("Import listing", "Purchase register"),
         title="The taxpayer's import listing against their purchase register",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_IMPORTS, DatasetKind.PURCHASE_REGISTER}),
@@ -817,6 +828,7 @@ _BORDER: tuple[ReconSpec, ...] = (
 _BOOKS: tuple[ReconSpec, ...] = (
     ReconSpec(
         kind=ReconciliationKind.BOOKS_REVENUE,
+        sides=("Trial balance", "Sales register"),
         title="Revenue, advances and other income in the books against sales",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.SALES_REGISTER}),
@@ -847,6 +859,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_REVENUE_VS_RETURN,
+        sides=("Trial balance", "VAT return"),
         title="Revenue, advances and other income in the books against the return",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
@@ -882,6 +895,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_OUTPUT_VAT,
+        sides=("VAT return", "Trial balance"),
         title="The output VAT control account against the return",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
@@ -904,6 +918,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_INPUT_VAT,
+        sides=("VAT return", "Trial balance"),
         title="The input VAT control account against the return",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
@@ -927,6 +942,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_NET_VAT,
+        sides=("VAT return", "Trial balance"),
         title="The net VAT position in the books against the return",
         availability=ReconciliationAvailability.READY,
         derived_from=(ReconciliationKind.BOOKS_OUTPUT_VAT, ReconciliationKind.BOOKS_INPUT_VAT),
@@ -968,6 +984,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_FIXED_ASSETS,
+        sides=("Import declarations", "Trial balance"),
         title="Capital imports against fixed-asset movement in the books",
         # READY since the goods question exists. It was PARTIAL and could never
         # become anything else: GOODS_CLASSIFIED returned False on every case,
@@ -1006,6 +1023,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_INVENTORY,
+        sides=("Trial balance", "Purchase register"),
         title="Purchases and inventory movement against cost of sales",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset({DatasetKind.PURCHASE_REGISTER, DatasetKind.TRIAL_BALANCE}),
@@ -1031,6 +1049,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_RECEIVABLES,
+        sides=("Trial balance", "VAT return"),
         title="What customers were billed against sales declared, tax included",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
@@ -1071,6 +1090,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
+        sides=("Trial balance", "VAT return"),
         title="Stock that left the warehouse against supplies declared",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
@@ -1112,6 +1132,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_OTHER_INCOME,
+        sides=("Trial balance", "VAT return"),
         title="Other income in the books against its VAT treatment",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
@@ -1144,6 +1165,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
 _CASH: tuple[ReconSpec, ...] = (
     ReconSpec(
         kind=ReconciliationKind.BANK_RECEIPTS_VS_SALES,
+        sides=("Sales register", "Bank statement"),
         title="Customer receipts against recorded revenue",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset({DatasetKind.BANK_STATEMENT, DatasetKind.SALES_REGISTER}),
@@ -1300,6 +1322,7 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
+        sides=("Purchase register", "VAT return"),
         title="Purchases dated outside the period against the tax claimed",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset({DatasetKind.PURCHASE_REGISTER, DatasetKind.VAT_RETURN}),
@@ -1321,6 +1344,7 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.CREDIT_NOTES_VS_SALES,
+        sides=("Credit notes", "Naming an invoice on the register"),
         title="Credit notes against the sales they reduce",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset(
