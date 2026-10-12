@@ -32,6 +32,13 @@ case "${ENVIRONMENT}" in
     # The sidecar speaks the OpenAI protocol, so this is what it has always
     # been - named now because dev is no longer the same, and a target left
     # to a default is a target nobody chose.
+    # Nothing to offer: this environment already runs on the sidecar, so a
+    # choice between it and itself is not one.
+    LOCAL_MODELS=""
+    LOCAL_GENERATION_MODEL=""
+    LOCAL_CAPABILITIES=""
+    LOCAL_PROFILE_NAME=""
+    HOSTED_PROFILE_NAME=""
     LLM_TARGET=openai_compatible
     LLM_BASE_URL=""
     LLM_SECRET=""
@@ -117,6 +124,32 @@ case "${ENVIRONMENT}" in
     # target per environment rather than assuming one: the move is this block
     # and the renderer's endpoint fragment, not a change to any agent.
     LLM_TARGET=anthropic
+    # The models served beside the application, offered as a second choice.
+    # Both endpoints are configured at once and the choice is a row in a
+    # table, so moving between them is immediate rather than a deploy.
+    #
+    # It costs something whether or not anybody picks it: the sidecar's image
+    # carries the weights, and its memory is reserved on every revision. That
+    # is the price of the switch being instant.
+    #
+    # gemma3:4b on four CPUs is the model this image already holds. A round on
+    # it is a different order of magnitude from the hosted models - this
+    # deployment allows 480 seconds for a single call for exactly that reason -
+    # so this is for showing the platform runs without a gateway, and for a
+    # trial where nothing may leave the deployment. It is not the setting to
+    # audit on.
+    LOCAL_MODELS=true
+    LOCAL_GENERATION_MODEL=gemma3:4b
+    # Narrower than the hosted set, and deliberately so. A small model does not
+    # do what the hosted ones do, and a capability declared against one that
+    # cannot is an error on every call rather than a quieter answer:
+    # reasoning_controls and tool_calling are both left off.
+    LOCAL_CAPABILITIES=json_output
+    # What the screen calls each of them. Named here because a provider's name
+    # written into the application is the one thing the adapter layer exists to
+    # keep out of it.
+    LOCAL_PROFILE_NAME=On this deployment
+    HOSTED_PROFILE_NAME=Hosted
     # Blank deliberately. The SDK reaches Anthropic without a base URL, and the
     # setting that would override it is ANTHROPIC_GATEWAY_URL - which exists
     # only for routing through a gateway, and this no longer does.

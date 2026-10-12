@@ -148,6 +148,58 @@ elif [ "${GENERATION_REMOTE}" = true ]; then
     >> /workspace/llm-endpoint.yaml
 fi
 
+# The models served beside the application, offered as a choice rather
+# than as the configuration. Both endpoints are configured at once and
+# the profile below decides which is used, so switching is a row in a
+# table instead of six minutes of build.
+#
+# The credential for each endpoint stays here, in the environment, and
+# never goes into LLM_PROFILES: a key in a profile would be a secret in
+# a value that a database row selects.
+if [ "${LOCAL_MODELS}" = "true" ]; then
+  if [ "${LLM_TARGET}" != "openai_compatible" ]; then
+    # localhost: the containers share a network namespace, so this
+    # crosses no network and needs no credential. The placeholder is
+    # required anyway - Ollama checks nothing, but the client refuses to
+    # call without one and says "Missing credentials", which reads as a
+    # mistake rather than as the client's own requirement.
+    printf '%s\n' \
+      "            - name: OPENAI_COMPATIBLE_BASE_URL" \
+      "              value: http://localhost:11434/v1" \
+      "            - name: OPENAI_COMPATIBLE_API_KEY" \
+      "              value: ollama-local" \
+      >> /workspace/llm-endpoint.yaml
+  fi
+
+  # Every role is cleared by name. A role left set would be asked of the
+  # local model under the hosted model's id - the switch would appear to
+  # work and every call would fail on a model that is not there.
+  CLEARED=""
+  for ROLE in AUDIT_REASONING DOCUMENT_ANALYSIS RAG_GENERATION REPORT_GENERATION \
+              CLASSIFICATION SAMPLE_DRAFTING CASE_CHAT HYPOTHESIS CHALLENGE; do
+    LOWER="$(echo "${ROLE}" | tr '[:upper:]' '[:lower:]')"
+    CLEARED="${CLEARED}, \"llm_role_${LOWER}_model\": \"\""
+  done
+
+  # The configured models are offered under a name too, and the profile
+  # that names them sets nothing: an empty overlay resolves to the
+  # environment field for field, so what is deployed gets a name on the
+  # screen without its values being written down a second time where
+  # they could drift from it.
+  PROFILES="{\"${HOSTED_PROFILE_NAME}\": {}"
+  PROFILES="${PROFILES}, \"${LOCAL_PROFILE_NAME}\": {"
+  PROFILES="${PROFILES}\"llm_target\": \"openai_compatible\""
+  PROFILES="${PROFILES}, \"llm_default_model\": \"${LOCAL_GENERATION_MODEL}\""
+  PROFILES="${PROFILES}, \"llm_capabilities\": \"${LOCAL_CAPABILITIES}\""
+  PROFILES="${PROFILES}${CLEARED}}}"
+
+  printf '%s\n' \
+    "            - name: LLM_PROFILES" \
+    "              value: '${PROFILES}'" \
+    >> /workspace/llm-endpoint.yaml
+  echo "Offering local models as '${LOCAL_PROFILE_NAME}' beside '${HOSTED_PROFILE_NAME}'."
+fi
+
 # Chosen from where the models are, because the two cannot disagree:
 # a remote endpoint with all-traffic egress is a service that cannot
 # reach it.
@@ -163,8 +215,11 @@ echo "VPC egress: $EGRESS"
 
 # The sidecar, only where something local is still asked for.
 : > /workspace/ollama-container.yaml
-if [ "${GENERATION_REMOTE}" != true ] || [ -z "${EMBEDDING_BASE_URL}" ]; then
-  if [ "${GENERATION_REMOTE}" = true ]; then
+if [ "${GENERATION_REMOTE}" != true ] || [ -z "${EMBEDDING_BASE_URL}" ] \
+   || [ "${LOCAL_MODELS}" = "true" ]; then
+  if [ "${LOCAL_MODELS}" = "true" ] && [ "${GENERATION_REMOTE}" = true ]; then
+    echo "Sidecar: standing by, for the profile that uses it."
+  elif [ "${GENERATION_REMOTE}" = true ]; then
     echo "Sidecar: serving embeddings."
   else
     echo "Sidecar: serving generation and embeddings."

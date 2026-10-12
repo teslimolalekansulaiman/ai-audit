@@ -1,0 +1,144 @@
+"""The deployment offers the models served beside it, as a second choice.
+
+Both endpoints are configured at once and the profile decides which is used, so
+moving between them is a row in a table rather than six minutes of build. That
+costs something whether or not anybody picks it - the sidecar's image carries
+the weights and its memory is reserved on every revision - and the point of
+these checks is the things that would be wrong in ways nobody would see.
+
+The first is the one that would look like it worked. A profile that moves the
+target but leaves a role naming a hosted model would ask the local model for
+claude-haiku-5-5: the switch appears to take, and every call fails on a model
+that is not there. Every role is cleared by name, and this counts them.
+
+The second is capabilities. A small model does not do what the hosted ones do,
+and a capability declared against one that cannot is an error on every call
+rather than a quieter answer - which is the failure the deployment file already
+warns about for reasoning_controls.
+
+The third is that no credential may be written into a profile. Keys stay in the
+environment, where they always were; a profile selects between endpoints and
+carries nothing it would be dangerous to store.
+"""
+
+import pathlib
+import re
+
+from app.llm.config import LLMSettings
+from app.llm.roles import GENERATION_ROLES
+
+DEPLOY = pathlib.Path(__file__).resolve().parents[2] / "deploy"
+ENVIRONMENTS = (DEPLOY / "environments.sh").read_text()
+RENDERER = (DEPLOY / "render-and-deploy.sh").read_text()
+BUILD = (DEPLOY / "cloudbuild.sidecar.yaml").read_text()
+
+
+def declared(name: str) -> list[str]:
+    return re.findall(rf"^    {name}=(.*)$", ENVIRONMENTS, re.M)
+
+
+class TestEveryEnvironmentDecidesDeliberately:
+    def test_each_one_says_whether_it_offers_them(self):
+        """Blank has to be deliberate: a variable passed empty replaces a
+        build's default rather than falling back to it."""
+        blocks = re.findall(r"^  [a-z]+\)$", ENVIRONMENTS, re.M)
+
+        assert len(declared("LOCAL_MODELS")) == len(blocks)
+
+    def test_an_environment_that_offers_them_names_a_model(self):
+        for index, offered in enumerate(declared("LOCAL_MODELS")):
+            if offered.strip().strip('"') == "true":
+                assert declared("LOCAL_GENERATION_MODEL")[index].strip().strip('"')
+
+    def test_an_environment_that_offers_them_names_both_choices(self):
+        """The configured models need a name too, or the screen can offer the
+        local ones and nothing to go back to."""
+        for index, offered in enumerate(declared("LOCAL_MODELS")):
+            if offered.strip().strip('"') == "true":
+                assert declared("LOCAL_PROFILE_NAME")[index].strip().strip('"')
+                assert declared("HOSTED_PROFILE_NAME")[index].strip().strip('"')
+
+
+class TestWhatTheRendererWrites:
+    def test_every_generation_role_is_cleared_by_name(self):
+        """The failure this prevents looks like success: a role left set asks
+        the local model for a hosted model's id."""
+        cleared = re.search(r"for ROLE in ([A-Z_ \\\n ]+); do", RENDERER)
+        assert cleared, "the roles are not cleared in a loop any more"
+        named = set(cleared.group(1).replace("\\", "").split())
+        assert named == {role.name for role in GENERATION_ROLES}
+
+    def test_the_configured_models_are_offered_as_an_empty_profile(self):
+        """Empty because it must resolve to the environment field for field;
+        repeating the values here is how a screen drifts from a deployment."""
+        assert '"${HOSTED_PROFILE_NAME}\\": {}' in RENDERER
+
+    def test_no_credential_is_written_into_a_profile(self):
+        profiles = RENDERER[RENDERER.index("PROFILES=") : RENDERER.index("LLM_PROFILES")]
+
+        assert "api_key" not in profiles.lower()
+        assert "SECRET" not in profiles
+
+    def test_the_sidecar_is_attached_where_they_are_offered(self):
+        """Offered and not selected still needs it running: a choice that takes
+        a deploy to make available is the thing this replaced."""
+        assert '|| [ "${LOCAL_MODELS}" = "true" ]' in RENDERER
+
+    def test_the_image_is_built_where_they_are_offered(self):
+        """The guard that skips the weights exists for deployments that serve
+        nothing locally, and this one serves nothing locally until asked."""
+        assert '[ "${_LOCAL_MODELS}" = "true" ]' in BUILD
+
+
+class TestWhatTheRenderedProfilesResolveTo:
+    """Built the way the renderer builds it, and resolved the way the app does."""
+
+    def rendered(self) -> str:
+        roles = ", ".join(f'"llm_role_{role.name.lower()}_model": ""' for role in GENERATION_ROLES)
+        return (
+            '{"Hosted": {}, "On this deployment": {"llm_target": "openai_compatible", '
+            '"llm_default_model": "gemma3:4b", "llm_capabilities": "json_output", ' + roles + "}}"
+        )
+
+    def settings(self) -> LLMSettings:
+        return LLMSettings(
+            llm_target="anthropic",
+            anthropic_api_key="test-key-not-a-real-one",
+            llm_default_model="claude-opus-5-5",
+            llm_capabilities="json_output,document_understanding,tool_calling,reasoning_controls",
+            llm_role_classification_model="claude-haiku-5-5",
+            llm_role_challenge_model="claude-haiku-5-5",
+            llm_role_hypothesis_model="claude-sonnet-5-5",
+            llm_embedding_model="gemini-embedding-2",
+            openai_compatible_base_url="http://localhost:11434/v1",
+            openai_compatible_api_key="ollama-local",
+            llm_profiles=self.rendered(),
+        )
+
+    def test_the_local_profile_leaves_no_hosted_model_behind(self):
+        chosen = self.settings().with_profile("On this deployment")
+
+        served = {chosen.resolve_model(role).model for role in GENERATION_ROLES}
+        assert served == {"gemma3:4b"}
+
+    def test_the_named_configured_profile_is_what_is_deployed(self):
+        configured = self.settings()
+
+        assert configured.with_profile("Hosted").model_dump() == configured.model_dump()
+
+    def test_the_narrower_capabilities_travel_with_it(self):
+        chosen = self.settings().with_profile("On this deployment")
+
+        capabilities = chosen.resolve_model(GENERATION_ROLES[0]).capabilities
+        assert "reasoning_controls" not in capabilities
+        assert "tool_calling" not in capabilities
+
+    def test_the_embeddings_do_not_move(self):
+        """Not yet, and deliberately: the corpus is bound to the model that
+        produced its vectors, and a switch that moved them would leave
+        retrieval returning nothing with everything reporting healthy."""
+        configured = self.settings()
+
+        chosen = configured.with_profile("On this deployment")
+
+        assert chosen.llm_embedding_model == configured.llm_embedding_model

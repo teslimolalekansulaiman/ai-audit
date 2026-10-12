@@ -71,6 +71,14 @@ substitutions:
   # Blank is read as openai_compatible, which is what every deployment was
   # before a second target existed.
   _LLM_TARGET: ''
+  # Local models offered beside whatever generation is configured. The image
+  # is built and the sidecar attached whenever this is true, because the
+  # profile that uses them has to be selectable without another deploy.
+  _LOCAL_MODELS: ''
+  _LOCAL_GENERATION_MODEL: ''
+  _LOCAL_CAPABILITIES: ''
+  _LOCAL_PROFILE_NAME: ''
+  _HOSTED_PROFILE_NAME: ''
   _LLM_BASE_URL: ''
   # Secret Manager secret holding the key for that gateway. Named here, never
   # valued: the key is read at start-up by the runtime service account, and
@@ -310,7 +318,9 @@ steps:
         # the URL here sent the build to fetch gigabytes of weights for an
         # image no revision would reference - the one case this guard exists
         # to catch.
-        if { [ -n "${_LLM_BASE_URL}" ] || [ "${_LLM_TARGET}" = "anthropic" ]; } \
+        if [ "${_LOCAL_MODELS}" = "true" ]; then
+          echo "Local models are offered here; the image is needed."
+        elif { [ -n "${_LLM_BASE_URL}" ] || [ "${_LLM_TARGET}" = "anthropic" ]; } \
              && [ -n "${_EMBEDDING_BASE_URL}" ]; then
           echo "Generation and embeddings are both remote; no model image needed."
           exit 0
@@ -377,6 +387,11 @@ steps:
       - 'GENERATION_MODEL=${_GENERATION_MODEL}'
       - 'IAP=${_IAP}'
       - 'LLM_TARGET=${_LLM_TARGET}'
+      - 'LOCAL_MODELS=${_LOCAL_MODELS}'
+      - 'LOCAL_GENERATION_MODEL=${_LOCAL_GENERATION_MODEL}'
+      - 'LOCAL_CAPABILITIES=${_LOCAL_CAPABILITIES}'
+      - 'LOCAL_PROFILE_NAME=${_LOCAL_PROFILE_NAME}'
+      - 'HOSTED_PROFILE_NAME=${_HOSTED_PROFILE_NAME}'
       - 'LLM_BASE_URL=${_LLM_BASE_URL}'
       - 'LLM_SECRET=${_LLM_SECRET}'
       - 'MAX_INSTANCES=${_MAX_INSTANCES}'
