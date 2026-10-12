@@ -2756,6 +2756,22 @@ class CorrespondenceView(Model):
     items: list[CorrespondenceOut]
 
 
+class TranslationIn(Model):
+    """The email in the box, as it stands, without any Arabic already under it."""
+
+    #: A long information request is a few thousand characters.
+    text: str = Field(min_length=1, max_length=12_000)
+
+
+class TranslationOut(Model):
+    """The Arabic for the box, or why there is none. Nothing is stored."""
+
+    translated: bool
+    arabic: str = ""
+    #: Why nothing was translated. Empty when it was.
+    reason: str = ""
+
+
 # ------------------------------------------------------------- completeness
 class ReplyNoteOut(Model):
     """Something the reply raises that answers no ask, and is worth knowing.

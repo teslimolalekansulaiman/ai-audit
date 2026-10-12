@@ -90,6 +90,7 @@ case "${ENVIRONMENT}" in
     CHAT_MODEL=""
     HYPOTHESIS_MODEL=""
     CHALLENGE_MODEL=""
+    TRANSLATE_MODEL=""
     EMBEDDING_BASE_URL=""
     # Blank: the sidecar is localhost and needs no credential.
     EMBEDDING_SECRET=""
@@ -389,6 +390,18 @@ case "${ENVIRONMENT}" in
     # challenges rather than counting them. If they stop biting, this is the
     # line to put back - claude-sonnet-5-5 beside the hypothesis it argues with.
     CHALLENGE_MODEL=claude-haiku-5-5
+    # Putting the email an auditor is writing into Arabic, under the original,
+    # while they watch the box. Nothing about an audit is judged here and
+    # nothing is counted: the answer is their own letter in another language,
+    # so it is worth the quickest model the gateway serves rather than the one
+    # that reasons.
+    #
+    # What makes that safe is checked in Python, not hoped for: every figure in
+    # the email has to come back exactly as written, and a translation that
+    # loses or changes one is refused with the figures named rather than put in
+    # the box. A rise in those refusals is the signal to give it a stronger
+    # model.
+    TRANSLATE_MODEL=claude-haiku-5-5
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens

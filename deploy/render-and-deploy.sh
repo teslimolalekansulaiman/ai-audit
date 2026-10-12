@@ -176,7 +176,8 @@ if [ "${LOCAL_MODELS}" = "true" ]; then
   # work and every call would fail on a model that is not there.
   CLEARED=""
   for ROLE in AUDIT_REASONING DOCUMENT_ANALYSIS RAG_GENERATION REPORT_GENERATION \
-              CLASSIFICATION SAMPLE_DRAFTING CASE_CHAT HYPOTHESIS CHALLENGE; do
+              CLASSIFICATION SAMPLE_DRAFTING CASE_CHAT HYPOTHESIS CHALLENGE \
+              TRANSLATION; do
     LOWER="$(echo "${ROLE}" | tr '[:upper:]' '[:lower:]')"
     CLEARED="${CLEARED}, \"llm_role_${LOWER}_model\": \"\""
   done
@@ -375,6 +376,10 @@ spec:
             # Arguing a hypothesis is wrong. Blank: the default serves it.
             - name: LLM_ROLE_CHALLENGE_MODEL
               value: "${CHALLENGE_MODEL}"
+            # Putting the email an auditor is writing into Arabic, its figures
+            # checked in Python. Blank: the default serves it.
+            - name: LLM_ROLE_TRANSLATION_MODEL
+              value: "${TRANSLATE_MODEL}"
             - name: LLM_CONTEXT_WINDOW
               value: "${CONTEXT_LENGTH}"
             - name: LLM_MAX_OUTPUT_TOKENS

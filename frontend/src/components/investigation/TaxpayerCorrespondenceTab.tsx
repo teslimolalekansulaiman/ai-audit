@@ -55,6 +55,24 @@ the following within … working days:
 Attached is the schedule to be completed and returned with the above.`
 
 /**
+ * The line the Arabic sits under. A line of its own, so in the email it reads
+ * as the heading of the Arabic version, and so translating again finds it and
+ * replaces what is under it instead of stacking a second copy.
+ */
+const ARABIC_HEADING = '--- النسخة العربية ---'
+
+/** The email as the auditor wrote it, and the Arabic under it if there is any. */
+function splitArabic(text: string): { original: string; arabic: string | null } {
+  const at = text.indexOf(ARABIC_HEADING)
+  if (at < 0) return { original: text, arabic: null }
+  return { original: text.slice(0, at).trimEnd(), arabic: text.slice(at + ARABIC_HEADING.length).trim() }
+}
+
+function withArabic(original: string, arabic: string): string {
+  return `${original.trimEnd()}\n\n${ARABIC_HEADING}\n\n${arabic}`
+}
+
+/**
  * What the taxpayer was told, and what went out with it.
  *
  * The platform sends nothing and this does not pretend otherwise. The email
@@ -229,6 +247,18 @@ function Composer({
   const [saveError, setSaveError] = useState<string | null>(null)
   const [rejected, setRejected] = useState<{ filename: string; reason: string }[]>([])
   const [discarding, setDiscarding] = useState(false)
+  const [translating, setTranslating] = useState(false)
+  const [translateNote, setTranslateNote] = useState<string | null>(null)
+  // What the Arabic in the box was made from, and what it said, so an edit
+  // above it afterwards can be pointed out. Null for Arabic the box arrived
+  // with, which this form did not check.
+  const [translated, setTranslated] = useState<{ from: string; arabic: string } | null>(null)
+  // The box as it is now, for a translation that comes back after the auditor
+  // has moved to another draft.
+  const bodyNow = useRef(body)
+  useEffect(() => {
+    bodyNow.current = body
+  }, [body])
 
   // Which draft the boxes below currently hold. Adjusted while rendering
   // rather than in an effect: an effect keyed on the letter would overwrite
@@ -237,6 +267,8 @@ function Composer({
   const [loadedId, setLoadedId] = useState<string | null>(null)
   if (draft && loadedId !== draft.id) {
     setLoadedId(draft.id)
+    setTranslated(null)
+    setTranslateNote(null)
     setKind(draft.kind)
     setSubject(draft.subject)
     setBody(draft.body)
@@ -247,11 +279,17 @@ function Composer({
     // render later, when the sent letter is still the newest thing the list
     // knows about.
     setLoadedId(null)
+    setTranslated(null)
     setSubject('')
     setBody('')
   }
 
   const ready = subject.trim().length > 0 && body.trim().length > 0
+  const written = splitArabic(body)
+  // Edited above the Arabic since it was made: the two no longer say the same.
+  const stale = translated !== null && written.arabic !== null && written.original !== translated.from
+  // Exactly as the translation left it, so the check on its figures still holds.
+  const fresh = translated !== null && !stale && written.arabic === translated.arabic
 
   // Edits belong to the draft the moment they stop being typed. Without this,
   // "it will be there when I come back" is true of the platform's wording and
@@ -298,6 +336,7 @@ function Composer({
         if (!draft) {
           setSubject('')
           setBody('')
+          setTranslated(null)
         }
       }
       onChanged()
@@ -305,6 +344,36 @@ function Composer({
       setError(cause instanceof Error ? cause.message : 'The email could not be recorded.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  /**
+   * Puts the email into Arabic under what was written, in the same box.
+   *
+   * Only the text above the Arabic heading is sent, so translating again
+   * replaces the Arabic rather than translating it. A refusal - no model, or a
+   * figure that did not come back as written - leaves the box as it was and
+   * says why.
+   */
+  async function translate() {
+    const { original } = splitArabic(body)
+    if (!original.trim()) return
+    setTranslating(true)
+    setTranslateNote(null)
+    try {
+      const result = await investigationApi.translateToArabic(caseId, original)
+      if (!result.translated) {
+        setTranslateNote(result.reason)
+      } else if (splitArabic(bodyNow.current).original !== original) {
+        setTranslateNote('The email changed while it was being translated. Translate it again.')
+      } else {
+        setBody(withArabic(original, result.arabic))
+        setTranslated({ from: original, arabic: result.arabic })
+      }
+    } catch (cause) {
+      setTranslateNote(cause instanceof Error ? cause.message : 'The email could not be translated.')
+    } finally {
+      setTranslating(false)
     }
   }
 
@@ -387,19 +456,56 @@ function Composer({
           />
         </label>
 
-        <label className="block text-xs font-medium text-slate-600">
-          The email
+        <div>
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <label htmlFor="correspondence-body" className="text-xs font-medium text-slate-600">
+              The email
+            </label>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              disabled={!written.original.trim() || translating || busy}
+              onClick={() => void translate()}
+              title="Adds the email in Arabic under what you have written. Nothing is sent."
+            >
+              {translating
+                ? 'Translating…'
+                : written.arabic !== null
+                  ? 'Translate to Arabic again'
+                  : 'Translate to Arabic'}
+            </button>
+          </div>
+          {/* Each paragraph takes its own direction, so the Arabic under the
+              English reads right to left without turning the English round. */}
           <textarea
-            rows={12}
+            id="correspondence-body"
+            rows={written.arabic !== null ? 22 : 12}
             value={body}
             onChange={(event) => setBody(event.target.value)}
+            readOnly={translating}
+            aria-busy={translating}
             placeholder={PLACEHOLDER}
             dir="auto"
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-[13px]
-                       leading-relaxed text-slate-900 placeholder:text-slate-400
-                       focus:border-brand-500 focus:outline-none"
+                       leading-relaxed text-slate-900 placeholder:text-slate-400 [unicode-bidi:plaintext]
+                       focus:border-brand-500 focus:outline-none read-only:bg-slate-50"
           />
-        </label>
+          {translateNote ? (
+            <div className="mt-2">
+              <Notice tone="warn">{translateNote}</Notice>
+            </div>
+          ) : stale ? (
+            <p className="mt-1 text-[11px] text-amber-800">
+              The email above the Arabic has changed since it was translated. Translate it again so
+              the two say the same thing.
+            </p>
+          ) : fresh ? (
+            <p className="mt-1 text-[11px] text-slate-500">
+              The Arabic was translated by the model from the text above it, and every figure in it was
+              checked against that text. Read it before it goes out.
+            </p>
+          ) : null}
+        </div>
 
         <AttachmentPicker files={files} onChange={setFiles} disabled={busy} />
 

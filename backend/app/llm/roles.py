@@ -94,6 +94,21 @@ class ModelRole(StrEnum):
     #: findings read better while making them worse. The unchallenged rate is
     #: the number to watch.
     CHALLENGE = "CHALLENGE_MODEL"
+    #: Putting an email the auditor wrote into Arabic, under the original, in
+    #: the box they are writing it in.
+    #:
+    #: Its own role because nothing else here is like it: no judgement about an
+    #: audit, no reading of a document, nothing counted - the whole answer is
+    #: the auditor's own text in another language, while they wait for it. It
+    #: wants the quickest model that writes good Arabic, and a deployment
+    #: should be able to give it one without moving any work that produces a
+    #: finding.
+    #:
+    #: What makes a lighter model safe here is checked in Python rather than
+    #: hoped for: every figure in the email has to come back exactly as it was
+    #: written, and a translation that loses or changes one never reaches the
+    #: box.
+    TRANSLATION = "TRANSLATION_MODEL"
     EMBEDDING = "EMBEDDING_MODEL"
 
 
@@ -127,6 +142,9 @@ DEFAULT_EFFORT: dict[ModelRole, str] = {
     #: An auditor waiting for an answer in a panel. The guards catch what it
     #: invents, and they do not get better at it when the model thinks longer.
     ModelRole.CASE_CHAT: "low",
+    #: The auditor's own email in another language, while they wait for it.
+    #: Translating is not deliberating, and the figures are checked in Python.
+    ModelRole.TRANSLATION: "low",
 }
 
 
@@ -141,4 +159,5 @@ GENERATION_ROLES: tuple[ModelRole, ...] = (
     ModelRole.CASE_CHAT,
     ModelRole.HYPOTHESIS,
     ModelRole.CHALLENGE,
+    ModelRole.TRANSLATION,
 )

@@ -37,7 +37,7 @@ in total, plus **2 embedding purposes** (§5).
 
 ---
 
-## 2. The eight roles
+## 2. The roles
 
 A role is a *workload*, not a model. Nothing in the application names a model;
 the adapter layer resolves one (working rule 6).
@@ -51,6 +51,7 @@ the adapter layer resolves one (working rule 6).
 | `CLASSIFICATION_MODEL` | Applying stated criteria to many short pieces of text |
 | `SAMPLE_DRAFTING_MODEL` | Inventing sample material for an auditor to edit |
 | `CASE_CHAT_MODEL` | Answering an auditor's question about the case in front of them |
+| `TRANSLATION_MODEL` | Putting the email an auditor is writing into Arabic, under the original |
 | `EMBEDDING_MODEL` | Vectors for the regulatory corpus |
 
 `DOCUMENT_ANALYSIS` is separate from `AUDIT_REASONING` on purpose: a deployment
@@ -62,6 +63,12 @@ not audit work at all. No taxpayer data reaches it, nothing it returns is
 relied on, and every field it produces is editable in a form before a case
 exists - so it is worth the cheapest model that returns a JSON object, and a
 role is how a deployment gets to say so.
+
+`TRANSLATION` is separate because the answer is the auditor's own letter in
+another language, while they watch the box: worth the quickest model that
+writes good Arabic. Every figure in the email is checked against the
+translation in Python, and a translation that loses or changes one is refused
+with the figures named rather than put in the box (`app/ai/translation.py`).
 
 ### How a role gets a model
 
@@ -166,7 +173,7 @@ the call** (`app/llm/service.py:140`) - passing `tools` implies
 | `evidence_reviewer` | `ai/agents.py` | `evidence_reviewer` 1.0.0 | Reads the narrative text in all of a case's documents. Every reading quotes the words it came from and names the passage, and both are verified against what was sent. |
 | `description_sweep` | `ai/agents.py` | `description_sweep` 1.0.0 | Reads a register against what the business appears to do - "what here would make somebody ask a question?". Returns groups, and names lines rather than counting them. |
 | `business_profile` | `ai/agents.py` | `business_profile` 1.0.0 | Derives what a taxpayer sells from their sales register. **Deliberately never shown the registered activity** - blind derivation is what makes the later cross-check mean anything. |
-| `asked_for` | `ai/agents.py` | `asked_for` 1.0.0 | Reads an auditor's email and lists what it asks the taxpayer for. |
+| `asked_for` | `ai/agents.py` | `asked_for` 1.1.0 | Reads an auditor's email and lists what it asks the taxpayer for - once, where the email is written out in both languages. |
 | `taxpayer_reply` | `ai/agents.py` | `taxpayer_reply` 2.0.0 | Reads a taxpayer's reply against the asks. Reports what was said, never what to make of it. |
 
 ### 4.3 `RAG_GENERATION_MODEL` - 4 agents
@@ -194,6 +201,12 @@ the call** (`app/llm/service.py:140`) - passing `tools` implies
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|
 | `case_draft` | `ai/agents.py` | `case_draft` 1.0.0 | Drafts a fictitious taxpayer and case for an auditor to review and edit. Declares `max_output_tokens=1500` - the only agent that bounds its own answer, because a dozen short fields stay a dozen short fields whatever a deployment configures. |
+
+### 4.5b `TRANSLATION_MODEL` - 1 agent
+
+| Agent | Where | Prompt (ver) | What it does |
+|---|---|---|---|
+| `email_translation` | `ai/agents.py` | `email_translation` 1.0.0 | Puts the email an auditor is writing to the taxpayer into Arabic, for the form to show under the original. Every figure in the email must come back as written: checked in Python (`ai/translation.py`), asked once more with the figures named, then refused rather than put in the box. Nothing is stored. |
 
 ### 4.6 `CASE_CHAT_MODEL` - 1 agent
 

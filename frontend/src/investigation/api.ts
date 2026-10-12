@@ -29,6 +29,7 @@ import type {
   ConfirmationResult, Determination, IssueAsk, ReviewCompleted, ReviewStatus,
   AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
   CorrespondenceView,
+  EmailTranslation,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   Hypothesis, HypothesisState, InvestigationSummary, InvestigationView, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
@@ -1288,6 +1289,18 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/correspondence/sent`, {
       method: 'POST',
       body: form,
+    })
+  },
+
+  /**
+   * The email being written, in Arabic, for the box to show under it. Nothing
+   * is stored or sent; a translation whose figures do not match the email's
+   * comes back refused, with the figures named.
+   */
+  translateToArabic(caseId: string, text: string): Promise<EmailTranslation> {
+    return request(`/cases/${caseId}/investigation/correspondence/translation`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
     })
   },
 

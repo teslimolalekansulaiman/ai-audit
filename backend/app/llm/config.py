@@ -204,6 +204,7 @@ class LLMSettings(BaseSettings):
     llm_role_case_chat_model: str = ""
     llm_role_hypothesis_model: str = ""
     llm_role_challenge_model: str = ""
+    llm_role_translation_model: str = ""
     llm_embedding_model: str = ""
     llm_embedding_dimensions: int | None = None
     #: Texts per embedding request.
@@ -543,6 +544,7 @@ class LLMSettings(BaseSettings):
             ModelRole.CASE_CHAT: self.llm_role_case_chat_model,
             ModelRole.HYPOTHESIS: self.llm_role_hypothesis_model,
             ModelRole.CHALLENGE: self.llm_role_challenge_model,
+            ModelRole.TRANSLATION: self.llm_role_translation_model,
             ModelRole.EMBEDDING: self.llm_embedding_model,
         }[role]
 

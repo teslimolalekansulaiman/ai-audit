@@ -29,6 +29,7 @@ READS = (
     ModelRole.CLASSIFICATION,
     ModelRole.SAMPLE_DRAFTING,
     ModelRole.CASE_CHAT,
+    ModelRole.TRANSLATION,
 )
 #: Roles whose answer is the judgement an auditor signs.
 REASONS = (

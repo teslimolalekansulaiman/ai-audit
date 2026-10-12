@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
 from ..ai import AccountRoleAgent, AskedForAgent, TaxpayerReplyAgent, drafting
-from ..ai.agents import ImportSupplierAgent
+from ..ai.agents import EmailTranslationAgent, ImportSupplierAgent
 from ..ai.criteria import Label
+from ..ai.translation import translate_to_arabic
 from ..db import get_session
 from ..domain import identity
 from ..domain.accounts import AccountRole, parse_role
@@ -4365,6 +4366,25 @@ async def record_sent_correspondence(
         "correspondence": await service._correspondence_out(session, record),
         "rejected": oversized + rejected,
     }
+
+
+@router.post("/correspondence/translation", response_model=S.TranslationOut)
+async def translate_email(
+    case_id: uuid.UUID, payload: S.TranslationIn, session: AsyncSession = Depends(get_session)
+) -> S.TranslationOut:
+    """The email the auditor is writing, in Arabic, for the box to show under it.
+
+    Nothing is stored and nothing is sent: the Arabic goes back to the form,
+    where the auditor reads it, edits it and decides whether it goes out. A
+    translation whose figures do not match the email's is refused rather than
+    returned, with the figures named.
+    """
+    case = await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    result = await translate_to_arabic(
+        EmailTranslationAgent(llm), case_number=case.case_number, text=payload.text
+    )
+    return S.TranslationOut(translated=result.translated, arabic=result.arabic, reason=result.reason)
 
 
 @router.post("/correspondence/{correspondence_id}/attachments", status_code=http_status.HTTP_201_CREATED)

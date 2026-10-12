@@ -478,6 +478,29 @@ class CaseDraftAgent(Agent):
         return await self._complete(case_id=None, activities=activities, sizes=sizes, seed=seed)
 
 
+class EmailTranslationAgent(Agent):
+    """Puts an email the auditor wrote to the taxpayer into Arabic.
+
+    The only agent on TRANSLATION, and the role exists so a deployment can give
+    it the quickest model that writes good Arabic: the auditor is watching the
+    box while it works, and nothing it returns is a judgement about the audit.
+
+    No ceiling of its own, because the answer is as long as the email. What it
+    returns is checked before the auditor sees it - every figure in the email
+    must come back as written - in :mod:`app.ai.translation`.
+    """
+
+    spec = AgentSpec(
+        name="email_translation",
+        role=ModelRole.TRANSLATION,
+        prompt=prompts.EMAIL_TRANSLATION,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, text: str, correction: str = "") -> str:
+        return await self._complete(case_id=case_id, text=text, correction=correction)
+
+
 class EvidenceReviewerAgent(Agent):
     """Reads the narrative text in a case's documents - all of them.
 

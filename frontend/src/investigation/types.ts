@@ -1693,6 +1693,14 @@ export interface CorrespondenceView {
   items: Correspondence[]
 }
 
+/** The email in the box, in Arabic - or why there is none. Nothing is stored. */
+export interface EmailTranslation {
+  translated: boolean
+  arabic: string
+  /** Why nothing was translated: no model, or a figure that did not come back as written. */
+  reason: string
+}
+
 /* ------------------------------------------------------ investigation outcome */
 export type OutcomeState = 'IN_PROGRESS' | 'READY_FOR_FINALIZATION' | 'FINALIZED' | 'SUPERSEDED'
 
