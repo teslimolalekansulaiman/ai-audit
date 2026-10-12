@@ -26,7 +26,7 @@ import json
 import pytest
 
 from app import model_profile
-from app.llm.config import LLMSettings
+from app.llm.config import LLMSettings, get_llm_settings
 from app.llm.roles import ModelRole
 from app.models import ModelProfileChoice
 
@@ -68,8 +68,14 @@ def _forget_between_tests(monkeypatch):
     offers, not against whatever the caller happens to hold.
     """
     monkeypatch.setenv("LLM_PROFILES", PROFILES)
+    # get_llm_settings is cached for the life of the process, so the first call
+    # anywhere decides what every later one sees. Setting the variable is not
+    # enough once another test has already asked: these passed alone and failed
+    # in the suite, which is the whole argument for running the suite.
+    get_llm_settings.cache_clear()
     model_profile.remember(None)
     yield
+    get_llm_settings.cache_clear()
     model_profile.remember(None)
 
 
