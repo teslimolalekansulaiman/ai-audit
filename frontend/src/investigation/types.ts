@@ -1299,15 +1299,6 @@ export interface Reassessment {
   recommended: RecommendedOutcome; outcome: IssueOutcome
   decidedBy: string; settledByAuditor: boolean
   /**
-   * The auditor's last decision on the issue, as recorded; null where none is.
-   *
-   * The outcome cannot carry it: an ask and "keep under review" both leave the
-   * outcome where the engine put it, and the review counts the first as
-   * decided and the second as not. A list of what is left has to count the
-   * review's way, so it reads this.
-   */
-  decision: AuditorDecisionKind | null
-  /**
    * Which of the four actions the engine would take, and why. Advice: every
    * action stays available whatever this says. AWAIT_REPLY marks none of them,
    * which is the honest answer on an issue already asked about.

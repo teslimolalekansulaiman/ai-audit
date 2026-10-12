@@ -126,11 +126,6 @@ class Reassessment:
     outcome: IssueOutcome = IssueOutcome.OUTSTANDING_ISSUE
     #: Set when a person decided, so the screen can say the decision is theirs.
     decided_by: str = ""
-    #: What that person decided, as recorded. Two decisions leave the outcome
-    #: where the engine put it - an ask, and keeping it under review - and only
-    #: one of them counts as reviewed, so a screen sorting issues by where they
-    #: stand cannot do it from the outcome and who decided alone.
-    decision: AuditorDecision | None = None
     what_changed: str = ""
 
     @property
@@ -174,7 +169,6 @@ def reassess(
     if decision is not None:
         built.outcome = _DECIDED.get(decision.decision, built.outcome)
         built.decided_by = decision.decided_by
-        built.decision = decision.decision
     return built
 
 

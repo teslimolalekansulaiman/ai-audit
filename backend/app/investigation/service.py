@@ -2377,7 +2377,6 @@ async def _reassessments(
             outcome=item.outcome,
             decided_by=item.decided_by,
             settled_by_auditor=item.settled_by_auditor,
-            decision=item.decision,
             recommended_action=advice[item.flag_id].action,
             recommended_because=advice[item.flag_id].because,
             recommended_document_kind=advice[item.flag_id].document_kind,

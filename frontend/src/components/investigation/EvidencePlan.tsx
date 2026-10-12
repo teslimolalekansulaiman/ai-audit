@@ -10,30 +10,25 @@ import { formatDateTime } from '../../lib/format'
 /**
  * The minimum evidence that would settle what is open.
  *
- * The output of the issues rather than a separate activity: the engine
- * proposes, the auditor approves, edits, removes or adds, and the letter is
- * composed from what survives that and nothing else.
- *
- * Two pieces, because the inbox lists the proposals one at a time: this one is
- * the plan as a whole - how much of it is approved, what was consolidated or
- * withheld, the button that turns the approved into a request, and the
- * requests already made from it - and `RecommendationItem` is one proposal
- * with everything that can be done to it.
+ * This ends the Investigation section rather than living on a screen of its
+ * own, because it is the output of the issues rather than a separate activity:
+ * the engine proposes, the auditor approves, edits, removes or adds, and the
+ * letter is composed from what survives that and nothing else.
  *
  * Once a request is sent it stops being a plan and becomes something the
  * taxpayer owes, so it moves to Documents - where the answers arrive.
  */
-export function PlanSummary({
+export function EvidencePlan({
   caseId, view, onRefresh,
 }: { caseId: string; view: EvidenceView; onRefresh: () => void }) {
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  async function create(ids: string[]) {
-    setBusy(true); setError(null)
-    try { await investigationApi.createRequest(caseId, ids); onRefresh() }
+  async function act(action: () => Promise<unknown>, key: string) {
+    setBusy(key); setError(null)
+    try { await action(); onRefresh() }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'The action failed.') }
-    finally { setBusy(false) }
+    finally { setBusy(null) }
   }
 
   const proposed = view.recommendations.filter((r) => r.status === 'PROPOSED')
@@ -41,42 +36,40 @@ export function PlanSummary({
   const withheld = view.recommendations.filter((r) => r.status === 'REJECTED' && Boolean(r.evidenceHeld))
   const merged = view.recommendations.reduce((total, r) => total + Math.max(r.issues.length - 1, 0), 0)
 
-  if (view.recommendations.length === 0 && view.requests.length === 0) return null
+  if (view.recommendations.length === 0) return null
 
   return (
     <section className="rounded-xl border border-brand-200 bg-brand-50/40 px-5 py-4">
       {error ? <StateNotice tone="error" title="Evidence problem" message={error} /> : null}
 
-      {view.recommendations.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">Recommended evidence plan</h2>
-            <p className="mt-0.5 text-xs text-slate-600">
-              The smallest set of requests that would settle the open issues. {approved.length} approved
-              of {proposed.length + approved.length}.
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Recommended evidence plan</h2>
+          <p className="mt-0.5 text-xs text-slate-600">
+            The smallest set of requests that would settle the issues above. {approved.length} approved
+            of {proposed.length + approved.length}.
+          </p>
+          {merged > 0 || withheld.length > 0 ? (
+            <p className="mt-1 text-xs text-slate-500">
+              {merged > 0
+                ? `${merged} overlapping ask(s) were consolidated. `
+                : ''}
+              {withheld.length > 0
+                ? `${withheld.length} were not requested because the case already holds them.`
+                : ''}
             </p>
-            {merged > 0 || withheld.length > 0 ? (
-              <p className="mt-1 text-xs text-slate-500">
-                {merged > 0
-                  ? `${merged} overlapping ask(s) were consolidated. `
-                  : ''}
-                {withheld.length > 0
-                  ? `${withheld.length} were not requested because the case already holds them.`
-                  : ''}
-              </p>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={approved.length === 0 || busy}
-            onClick={() => void create(approved.map((r) => r.id))}
-          >
-            <SparkIcon />
-            Create taxpayer request ({approved.length})
-          </button>
+          ) : null}
         </div>
-      ) : null}
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={approved.length === 0 || busy !== null}
+          onClick={() => act(() => investigationApi.createRequest(caseId, approved.map((r) => r.id)), 'create')}
+        >
+          <SparkIcon />
+          Create taxpayer request ({approved.length})
+        </button>
+      </div>
 
       {/* What the button produces, shown where it is pressed.
 
@@ -88,9 +81,9 @@ export function PlanSummary({
 
           The plan and the requests are also genuinely different things - one is
           what we would ask for, the other is what we asked - so this is not a
-          duplicate of the proposals beside it. */}
+          duplicate of the cards below it. */}
       {view.requests.length > 0 ? (
-        <div className={`${view.recommendations.length > 0 ? 'mt-3 ' : ''}rounded-lg border border-emerald-200 bg-emerald-50/60 px-4 py-3`}>
+        <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-4 py-3">
           <p className="text-xs font-medium text-emerald-900">
             {count(view.requests.length)} request(s) created from this plan
           </p>
@@ -120,59 +113,34 @@ export function PlanSummary({
           </p>
         </div>
       ) : null}
+
+      <ul className="mt-3 space-y-3">
+        {view.recommendations.map((recommendation) => (
+          <RecommendationCard
+            key={recommendation.id}
+            recommendation={recommendation}
+            busy={busy === recommendation.id}
+            onSetStatus={(status) =>
+              act(() => investigationApi.updateRecommendation(caseId, recommendation.id, { status }),
+                  recommendation.id)
+            }
+            onRequestFull={() =>
+              act(() => investigationApi.updateRecommendation(caseId, recommendation.id, {
+                sample_count: recommendation.populationCount, auditor_comment: 'Full population requested.',
+              }), recommendation.id)
+            }
+            onEdit={(payload) =>
+              act(() => investigationApi.updateRecommendation(caseId, recommendation.id, payload),
+                  recommendation.id)
+            }
+            onRemove={() =>
+              act(() => investigationApi.removeRecommendation(caseId, recommendation.id),
+                  recommendation.id)
+            }
+          />
+        ))}
+      </ul>
     </section>
-  )
-}
-
-
-/**
- * One proposal from the plan, and everything that can be done to it.
- *
- * Holds its own busy and error state, so a refusal is said on the card that
- * was acted on rather than at the head of a list the auditor is not looking
- * at. What it reports back is what was done, in a word, for the inbox to say
- * once the refresh has redrawn the plan.
- */
-export function RecommendationItem({
-  caseId, recommendation, onRefresh,
-}: {
-  caseId: string
-  recommendation: Recommendation
-  onRefresh: (what: string) => void
-}) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function act(action: () => Promise<unknown>, what: string) {
-    setBusy(true); setError(null)
-    try { await action(); onRefresh(what) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'The action failed.') }
-    finally { setBusy(false) }
-  }
-
-  return (
-    <div className="space-y-2">
-      {error ? <StateNotice tone="error" title="Evidence problem" message={error} /> : null}
-      <RecommendationCard
-        recommendation={recommendation}
-        busy={busy}
-        onSetStatus={(status) =>
-          act(() => investigationApi.updateRecommendation(caseId, recommendation.id, { status }),
-              status === 'APPROVED' ? 'Approved' : status === 'REJECTED' ? 'Rejected' : 'Updated')
-        }
-        onRequestFull={() =>
-          act(() => investigationApi.updateRecommendation(caseId, recommendation.id, {
-            sample_count: recommendation.populationCount, auditor_comment: 'Full population requested.',
-          }), 'Full population requested')
-        }
-        onEdit={(payload) =>
-          act(() => investigationApi.updateRecommendation(caseId, recommendation.id, payload), 'Changes saved')
-        }
-        onRemove={() =>
-          act(() => investigationApi.removeRecommendation(caseId, recommendation.id), 'Removed')
-        }
-      />
-    </div>
   )
 }
 
@@ -199,7 +167,7 @@ function RecommendationCard({
   const counterparties = recommendation.scope.counterparties ?? []
 
   return (
-    <article className={`rounded-xl border bg-white px-5 py-4 ${
+    <li className={`rounded-xl border bg-white px-5 py-4 ${
       withheld ? 'border-dashed border-slate-300' :
       recommendation.status === 'REJECTED' ? 'border-slate-200 opacity-60' :
       decided ? 'border-brand-300' : 'border-slate-200'
@@ -364,7 +332,7 @@ function RecommendationCard({
       ) : null}
 
       <EditTrail edits={recommendation.edits} />
-    </article>
+    </li>
   )
 }
 
