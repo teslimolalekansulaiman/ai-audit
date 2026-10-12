@@ -202,6 +202,7 @@ def _structure(ctx: RuleContext) -> RuleOutcome:
         records_evaluated=len(view.lines),
         exceptions=exceptions,
         metrics=metrics,
+        unit="column",
     )
 
 
@@ -617,6 +618,7 @@ def _duplicates(ctx: RuleContext) -> RuleOutcome:
                 amount=repeated_value,
                 row_id=lines[1].row_id,
                 dataset_id=view.dataset_id,
+                with_rows=_besides(lines, lines[1]),
             )
         )
     return RuleOutcome(
@@ -628,7 +630,13 @@ def _duplicates(ctx: RuleContext) -> RuleOutcome:
         exceptions=exceptions,
         amount_affected=exposure,
         metrics={"transactions_tested": str(len(usable)), "value_repeated": str(exposure)},
+        unit="transaction",
     )
+
+
+def _besides(lines: list[BankLineView], shown: BankLineView) -> tuple[object, ...]:
+    """Every other line of a group, in the statement's order, beside the one it is filed against."""
+    return tuple(line.row_id for line in lines if line is not shown)
 
 
 def _near_duplicates(ctx: RuleContext) -> RuleOutcome:
@@ -688,6 +696,7 @@ def _near_duplicates(ctx: RuleContext) -> RuleOutcome:
                 amount=repeated_value,
                 row_id=lines[1].row_id,
                 dataset_id=view.dataset_id,
+                with_rows=_besides(lines, lines[1]),
             )
         )
     return RuleOutcome(
@@ -699,6 +708,7 @@ def _near_duplicates(ctx: RuleContext) -> RuleOutcome:
         exceptions=exceptions,
         amount_affected=exposure,
         metrics={"transactions_tested": str(len(usable)), "value_in_question": str(exposure)},
+        unit="group",
     )
 
 
@@ -745,6 +755,7 @@ def _reversals(ctx: RuleContext) -> RuleOutcome:
         exceptions=[_pair_record(view, first, second, "Reversal") for first, second in matched],
         amount_affected=value,
         metrics=metrics,
+        unit="pair",
     )
 
 
@@ -797,6 +808,7 @@ def _paired(ctx: RuleContext) -> RuleOutcome:
         exceptions=[_pair_record(view, first, second, "Paired movement") for first, second in matched],
         amount_affected=value,
         metrics=metrics,
+        unit="pair",
     )
 
 
@@ -850,6 +862,7 @@ def _pair_record(view: BankView, first: BankLineView, second: BankLineView, labe
         amount=amount,
         row_id=first.row_id,
         dataset_id=view.dataset_id,
+        with_rows=(second.row_id,),
     )
 
 

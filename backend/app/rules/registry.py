@@ -763,6 +763,13 @@ class ExceptionRecord:
     vat_impact: Decimal | None = None
     row_id: object = None
     dataset_id: object = None
+    #: The other lines this exception is about, beside ``row_id``.
+    #:
+    #: A pair is one finding about two lines, and a repeated reference one
+    #: about every row carrying it. Recorded against one of them, the screen
+    #: showed that line alone with its partner reduced to a date in the figures
+    #: - six pairs read as six unrelated invoices of six different amounts.
+    with_rows: tuple[object, ...] = ()
 
     def __post_init__(self) -> None:
         # A figure the line did not state reached the screen as the word
@@ -806,6 +813,13 @@ class RuleOutcome:
     #: an auditor has not agreed - real, worth acting on, and not yet something
     #: to put to a taxpayer as established. Empty on every ordinary round.
     rested_on: tuple[Trusted, ...] = ()
+    #: What one of ``exceptions`` is, in the word the screen counts them by.
+    #:
+    #: Most are rows. A check on the file's columns raises one per missing
+    #: column, a pair check one per pair, a sequence check one per gap - and
+    #: counted under "rows it took issue with", a statement of six rows read
+    #: seven missing columns as seven rows out of six.
+    unit: str = "row"
 
     @property
     def records_affected(self) -> int:

@@ -217,6 +217,18 @@ export function count(value: number): string {
 }
 
 /**
+ * What a check counted, in the plural: "pairs", "columns", "gaps".
+ *
+ * A row is called a line here, because that is what the screens call one. Every
+ * unit a check names is a plain noun with a regular plural, so this stays a
+ * suffix rather than a vocabulary that has to be kept in step with the engine.
+ */
+export function units(unit: string | null | undefined): string {
+  const named = (unit || 'row').trim().toLowerCase()
+  return named === 'row' ? 'lines' : `${named}s`
+}
+
+/**
  * Thousands separators on a value already written as a number, and nothing else.
  *
  * Not `sar`. The measured values a check reports back are an open set - amounts,

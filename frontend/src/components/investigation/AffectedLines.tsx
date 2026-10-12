@@ -20,7 +20,7 @@
  * a blank cannot tell them apart.
  */
 
-import { MOST_LINES, count, figureLabel, groupDigits, sar } from '../../investigation/display'
+import { MOST_LINES, count, figureLabel, groupDigits, sar, units } from '../../investigation/display'
 import type { ExceptionLine, LineField, RuleExceptionRow } from '../../investigation/types'
 
 /** A field as read, or as the file wrote it where it did not read. */
@@ -39,12 +39,19 @@ const WRITTEN_TITLE = 'What the file wrote in this cell. It did not read as a va
  * references only: an amount a check measured is half of a comparison - the
  * VAT stated beside the VAT at the official rate - and is kept beside its
  * other half even where the line states it too.
+ *
+ * Not the row number. A count that happens to equal it - six days apart on
+ * row 6 - is a measurement, and it was hidden as if it named the line. The
+ * keys a check copies a row number under are dropped by name instead.
  */
 function identityValues(line: ExceptionLine): Set<string> {
-  const values = [String(line.rowNumber)]
+  const values: string[] = []
   for (const field of line.fields) if (!field.money && field.value) values.push(field.value.trim())
   return new Set(values)
 }
+
+/** The keys a check copies a line's row number under: the line already shows it. */
+const ROW_KEYS = new Set(['row', 'row_number'])
 
 /**
  * What the check measured on a line, in the order it wrote it. A figure is
@@ -52,15 +59,27 @@ function identityValues(line: ExceptionLine): Set<string> {
  * a check copied, the supplier's name - so nothing it measured is lost and
  * nothing that identifies the line is said twice.
  */
-function figures(row: RuleExceptionRow): [string, string][] {
-  const named = row.line ? identityValues(row.line) : null
+function figures(row: RuleExceptionRow, lines: ExceptionLine[]): [string, string][] {
+  const named = lines.length > 0 ? new Set(lines.flatMap((line) => [...identityValues(line)])) : null
   return Object.entries(row.computed ?? {})
     .filter(([key, value]) => {
       if (value === undefined || value === null || String(value) === '') return false
       if (named === null) return true
-      return key !== 'row' && !named.has(String(value).trim())
+      // The row numbers a group check lists are on the lines themselves.
+      if (key === 'rows' && lines.length > 1) return false
+      return !ROW_KEYS.has(key) && !named.has(String(value).trim())
     })
     .map(([key, value]) => [key, String(value)])
+}
+
+/**
+ * Every line an exception is about - its own and the others - in the order the
+ * file holds them, so the earlier invoice of a pair reads first.
+ */
+function linesOf(row: RuleExceptionRow): ExceptionLine[] {
+  return [row.line, ...(row.withLines ?? [])]
+    .filter((line): line is ExceptionLine => line !== null)
+    .sort((a, b) => a.source.localeCompare(b.source) || a.rowNumber - b.rowNumber)
 }
 
 function Field({ field, quiet = false }: { field: LineField; quiet?: boolean }) {
@@ -80,15 +99,20 @@ function Field({ field, quiet = false }: { field: LineField; quiet?: boolean }) 
   )
 }
 
-function Line({ row, showSource }: { row: RuleExceptionRow; showSource: boolean }) {
-  const line = row.line
-  const measured = figures(row)
+/** What names a line and what it came to: the part of it every exception shows. */
+function LineHead({
+  line, reference, showSource,
+}: {
+  line: ExceptionLine | null
+  reference: string
+  showSource: boolean
+}) {
   const lead = line?.fields.filter((field) => field.lead && said(field)) ?? []
   const amounts = line?.fields.filter((field) => field.money && said(field)) ?? []
   const detail = line?.fields.filter((field) => !field.lead && !field.money && said(field)) ?? []
 
   return (
-    <li className="px-3 py-2.5">
+    <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs">
           {line ? (
@@ -97,7 +121,7 @@ function Line({ row, showSource }: { row: RuleExceptionRow; showSource: boolean 
               {showSource && line.source ? ` · ${line.source}` : ''}
             </span>
           ) : (
-            <span className="font-medium text-ink">{row.reference}</span>
+            <span className="font-medium text-ink">{reference}</span>
           )}
           {lead.map((field) => (
             <Field key={field.key} field={field} />
@@ -119,6 +143,30 @@ function Line({ row, showSource }: { row: RuleExceptionRow; showSource: boolean 
           ))}
         </p>
       ) : null}
+    </>
+  )
+}
+
+function Line({ row, showSource }: { row: RuleExceptionRow; showSource: boolean }) {
+  const lines = linesOf(row)
+  const measured = figures(row, lines)
+
+  return (
+    <li className="px-3 py-2.5">
+      {lines.length > 1 ? (
+        // A pair, or every row carrying one reference: the finding is about
+        // them together, so they are shown together and measured once. Shown
+        // one at a time, six pairs read as six unrelated invoices.
+        <ol className="space-y-2 border-l-2 border-sand-rule pl-2.5">
+          {lines.map((line, index) => (
+            <li key={`${line.source}-${line.rowNumber}-${index}`}>
+              <LineHead line={line} reference={row.reference} showSource={showSource} />
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <LineHead line={row.line} reference={row.reference} showSource={showSource} />
+      )}
 
       {measured.length > 0 ? (
         <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-md bg-sand-paper px-2.5 py-2 sm:grid-cols-3 xl:grid-cols-4">
@@ -139,6 +187,7 @@ function Line({ row, showSource }: { row: RuleExceptionRow; showSource: boolean 
 export function AffectedLines({
   rows,
   total,
+  unit,
   loading = false,
   error = null,
   onShowAll,
@@ -147,6 +196,9 @@ export function AffectedLines({
   rows: RuleExceptionRow[] | null
   /** How many lines the check took issue with, of which `rows` may be the first. */
   total: number
+  /** What the check counted - a pair, a column, a gap - where it was not a
+      line. The list is headed in it, so six pairs are not called six lines. */
+  unit?: string
   loading?: boolean
   error?: string | null
   /** Offered where more lines were raised than are shown. */
@@ -158,16 +210,20 @@ export function AffectedLines({
   complete?: boolean
 }) {
   const shown = rows ?? []
-  const sources = [...new Set(shown.map((row) => row.line?.source).filter(Boolean))]
-  const document = shown.find((row) => row.line)?.line?.document
-  const anyLine = shown.some((row) => row.line)
-  const written = shown.some((row) => row.line?.fields.some((field) => !field.value && field.written))
+  const everyLine = shown.flatMap(linesOf)
+  const sources = [...new Set(everyLine.map((line) => line.source).filter(Boolean))]
+  const document = everyLine[0]?.document
+  const anyLine = everyLine.length > 0
+  const grouped = shown.some((row) => linesOf(row).length > 1)
+  const written = everyLine.some((line) => line.fields.some((field) => !field.value && field.written))
+  const counted = !unit || unit === 'row' ? null : unit.toLowerCase()
+  const where = document ? ` - ${document}${sources.length === 1 ? `, ${sources[0]}` : ''}` : ''
 
   return (
     <div className="overflow-hidden rounded-lg border border-sand-rule">
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-sand-rule bg-sand-paper px-3 py-1.5">
         <p className="text-[11px] font-medium tracking-wide text-ink-muted uppercase">
-          The lines it took issue with
+          The {units(unit)} it took issue with
         </p>
         {shown.length > 0 ? (
           <p className="font-mono text-[11px] text-ink-faint">
@@ -188,11 +244,12 @@ export function AffectedLines({
       ) : (
         <>
           <p className="border-b border-sand-rule/60 px-3 py-1.5 text-[11px] leading-relaxed text-ink-faint">
-            {anyLine
-              ? `Each line as the file states it${
-                  document ? ` - ${document}${sources.length === 1 ? `, ${sources[0]}` : ''}` : ''
-                } - and under it what the check measured on that line.`
-              : 'What the check measured on each, as it recorded it.'}
+            {!anyLine
+              ? 'What the check measured on each, as it recorded it.'
+              : grouped
+                ? `Each ${counted ?? 'finding'} as the file states its lines${where} - shown together, ` +
+                  'and under them what the check measured on them.'
+                : `Each line as the file states it${where} - and under it what the check measured on that line.`}
           </p>
           <ul className="max-h-[32rem] divide-y divide-sand-rule/60 overflow-y-auto">
             {shown.map((row, index) => (

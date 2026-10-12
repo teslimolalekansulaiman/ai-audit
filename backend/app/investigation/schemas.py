@@ -649,6 +649,9 @@ class RuleResultOut(Model):
     severity: Severity
     records_evaluated: int
     records_affected: int
+    #: What one of ``records_affected`` is: a row, a pair, a missing column, a
+    #: gap. The screen counts them in this word.
+    unit: str = "row"
     amount_affected: Decimal | None
     vat_impact: Decimal | None
     metrics: dict
@@ -734,6 +737,10 @@ class RuleExceptionOut(Model):
     #: a bank statement. Absent for what is not a line - an account, a group of
     #: lines, the file as a whole - which the reference and figures describe.
     line: ExceptionLineOut | None = None
+    #: The other lines it is about, where it is about more than one - the
+    #: earlier invoice of a pair, the other rows carrying a repeated reference -
+    #: so the screen can show them together rather than one of them alone.
+    with_lines: list[ExceptionLineOut] = []
 
 
 class ValidationSection(Model):

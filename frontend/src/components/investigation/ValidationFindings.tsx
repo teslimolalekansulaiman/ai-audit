@@ -27,7 +27,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { MOST_LINES, count, figureLabel, groupDigits, humanise, sar } from '../../investigation/display'
+import { MOST_LINES, count, figureLabel, groupDigits, humanise, sar, units } from '../../investigation/display'
 import type {
   ConsolidatedIssue, DocumentObservation, RuleExceptionRow, RuleResult, SpecException, ValidationSection,
 } from '../../investigation/types'
@@ -457,9 +457,9 @@ export function CheckDetail({
         <Figures
           entries={[
             ['Rows examined', String(result.recordsEvaluated)],
-            passed
-              ? ['Rows it took issue with', '0']
-              : ['Rows it took issue with', String(result.recordsAffected)],
+            // Counted in what the check counted: a statement of six rows with
+            // seven missing columns read as seven rows out of six.
+            [`${tookIssue(result.unit)} it took issue with`, passed ? '0' : String(result.recordsAffected)],
             ['VAT in question', result.vatImpact ? sar(result.vatImpact) : 'none calculable'],
           ]}
           lead={passed}
@@ -501,6 +501,7 @@ export function CheckDetail({
           round={round}
           ruleCode={result.ruleCode}
           total={result.recordsAffected}
+          unit={result.unit}
         />
       ) : null}
 
@@ -538,16 +539,26 @@ const FIRST_LINES = 200
  * wait for, and the lines of one check are what an auditor opens one check to
  * see.
  */
+/** The tile's word for what a check counted: rows, or what it counted instead. */
+function tookIssue(unit: string | null | undefined): string {
+  if (!unit || unit === 'row') return 'Rows'
+  const plural = units(unit)
+  return plural.charAt(0).toUpperCase() + plural.slice(1)
+}
+
 function CheckLines({
   caseId,
   round,
   ruleCode,
   total,
+  unit,
 }: {
   caseId: string
   round?: number | null
   ruleCode: string
   total: number
+  /** What the check counted - a pair, a column - so the list is headed in it. */
+  unit?: string
 }) {
   const [rows, setRows] = useState<RuleExceptionRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -583,6 +594,7 @@ function CheckLines({
     <AffectedLines
       rows={rows}
       total={total}
+      unit={unit}
       loading={loading}
       error={error}
       onShowAll={limit < Math.min(total, MOST_LINES) ? showAll : undefined}

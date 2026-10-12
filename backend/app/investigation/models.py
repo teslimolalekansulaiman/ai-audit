@@ -596,6 +596,9 @@ class RuleResult(Base):
     severity: Mapped[Severity] = mapped_column(SAEnum(Severity, name="severity"), nullable=False)
     records_evaluated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     records_affected: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: What one of ``records_affected`` is - a row, a pair, a missing column, a
+    #: gap - so the count is said in the word that is true of it.
+    unit: Mapped[str] = mapped_column(String(16), nullable=False, default="row", server_default="row")
     amount_affected: Mapped[Decimal | None] = _money(nullable=True)
     vat_impact: Mapped[Decimal | None] = _money(nullable=True)
     #: Named figures behind the result, e.g. declared / reconstructed / tolerance.
@@ -655,6 +658,13 @@ class RuleException(Base):
     ledger_account_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("ledger_accounts.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    #: The other lines it is about, where it is about more than one: the
+    #: earlier invoice of a pair, every other row carrying a repeated
+    #: reference. Each as ``{"column": ..., "id": ...}``, the column naming
+    #: which table the id is in, resolved as the line above is. Not foreign
+    #: keys, because a list of them cannot be one; a line that has gone since
+    #: is simply not shown.
+    with_lines: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
     #: Where it stood in the rule's own list. A finding's lines are read in the
     #: order the rule raised them - the file's order, or largest first where
     #: the rule ranked them - and a primary key that is a random UUID keeps no

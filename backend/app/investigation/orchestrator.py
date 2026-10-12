@@ -491,10 +491,11 @@ async def _lines_behind(session: AsyncSession, executed: list[ExecutedRule]) -> 
     line behind it that is not one.
     """
     wanted = {
-        exception.row_id
+        row_id
         for item in executed
         for exception in item.outcome.exceptions
-        if isinstance(exception.row_id, uuid.UUID)
+        for row_id in (exception.row_id, *exception.with_rows)
+        if isinstance(row_id, uuid.UUID)
     }
     found: dict[uuid.UUID, str] = {}
     for column, model in _LINE_TABLES:
@@ -835,6 +836,7 @@ async def run_round(
             severity=item.rule.spec.severity,
             records_evaluated=item.outcome.records_evaluated,
             records_affected=item.outcome.records_affected,
+            unit=item.outcome.unit,
             amount_affected=item.outcome.amount_affected,
             vat_impact=item.outcome.vat_impact,
             metrics=dict(item.outcome.metrics),
@@ -855,6 +857,11 @@ async def run_round(
                 position=position,
                 dataset_id=exception.dataset_id if isinstance(exception.dataset_id, uuid.UUID) else None,
                 **({behind: exception.row_id} if behind else {}),
+                with_lines=[
+                    {"column": lines_behind[other], "id": str(other)}
+                    for other in exception.with_rows
+                    if isinstance(other, uuid.UUID) and other in lines_behind
+                ],
                 reference=exception.reference[:160],
                 computed=exception.computed,
                 amount=exception.amount,

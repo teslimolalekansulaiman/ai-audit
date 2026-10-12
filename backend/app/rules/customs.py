@@ -221,6 +221,7 @@ def _structure(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             records_evaluated=len(view.lines),
             exceptions=exceptions,
             metrics=metrics,
+            unit="column",
         )
 
     return check

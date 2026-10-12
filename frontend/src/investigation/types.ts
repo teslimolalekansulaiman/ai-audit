@@ -352,6 +352,9 @@ export interface InvestigationSummary {
 export interface RuleResult {
   ruleCode: string; ruleName: string; category: string; status: RuleStatus; severity: Severity
   recordsEvaluated: number; recordsAffected: number
+  /** What one of `recordsAffected` is - row, pair, column, gap, reference,
+      group, transaction - so the count is said in the word true of it. */
+  unit: string
   amountAffected: string | null; vatImpact: string | null
   metrics: Record<string, string>; skippedReason: string | null; summary: string
   /**
@@ -431,6 +434,9 @@ export interface RuleExceptionRow {
   /** Absent where the exception is not about one line - an account, a group
       of lines, the file as a whole. */
   line: ExceptionLine | null
+  /** The other lines it is about, where it is about more than one: the
+      earlier invoice of a pair, the other rows carrying a repeated reference. */
+  withLines: ExceptionLine[]
 }
 
 export interface ValidationSection {

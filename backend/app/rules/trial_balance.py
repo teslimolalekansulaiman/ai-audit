@@ -160,6 +160,7 @@ def _structure(ctx: RuleContext) -> RuleOutcome:
         records_evaluated=len(view.accounts),
         exceptions=exceptions,
         metrics=metrics,
+        unit="column",
     )
 
 

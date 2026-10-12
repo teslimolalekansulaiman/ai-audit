@@ -488,6 +488,7 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
             records_evaluated=seen,
             metrics=metrics,
             exceptions=gaps[:200],
+            unit="gap",
         )
 
     # ------------------------------------------------------- near duplicates
@@ -539,6 +540,9 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
                         amount=amount,
                         row_id=later.row_id,
                         dataset_id=register.dataset_id,
+                        # The pair is the finding, so both of its lines are
+                        # shown: the earlier invoice beside the later one.
+                        with_rows=(earlier.row_id,),
                     )
                 )
 
@@ -553,12 +557,13 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
             status=RuleStatus.WARNING,
             summary=(
                 f"{len(pairs)} pair(s) bill the same amount to the same {counterparty} within seven "
-                f"days under different invoice numbers."
+                f"days under different invoice numbers. Each pair is listed as its two invoices."
             ),
             records_evaluated=len(register.rows),
             amount_affected=affected,
             metrics=metrics,
             exceptions=pairs[:200],
+            unit="pair",
         )
 
     # ------------------------------------------------------ cut-off pressure
