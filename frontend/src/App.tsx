@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { AuditCasesPage } from './components/AuditCasesPage'
 import { NewCaseModal } from './components/NewCaseModal'
 import { RegulationsPage } from './components/regulations/RegulationsPage'
+import { ModelsPage } from './components/ModelsPage'
 import { Sidebar } from './components/Sidebar'
 import { StateNotice } from './components/StateNotice'
 import { ValidationRulesPage } from './components/ValidationRulesPage'
@@ -72,6 +73,7 @@ function Workspace() {
         onShowCases={() => setView({ kind: 'cases' })}
         onShowRules={() => setView({ kind: 'rules' })}
         onShowRegulations={() => setView({ kind: 'regulations' })}
+        onShowModels={() => setView({ kind: 'models' })}
         onSelectTab={openCase}
         onCloseCase={closeCase}
       />
@@ -79,6 +81,8 @@ function Workspace() {
       <main className="min-w-0 flex-1">
         {view.kind === 'regulations' ? (
           <RegulationsPage />
+        ) : view.kind === 'models' ? (
+          <ModelsPage />
         ) : view.kind === 'cases' ? (
           <AuditCasesPage
             cases={cases}

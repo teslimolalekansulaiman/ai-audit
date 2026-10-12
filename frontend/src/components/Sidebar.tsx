@@ -14,6 +14,7 @@ interface SidebarProps {
   onShowCases: () => void
   onShowRules: () => void
   onShowRegulations: () => void
+  onShowModels: () => void
   onSelectTab: (caseId: string, tab: TabKey) => void
   onCloseCase: (caseId: string) => void
 }
@@ -31,6 +32,7 @@ export function Sidebar({
   onShowCases,
   onShowRules,
   onShowRegulations,
+  onShowModels,
   onSelectTab,
   onCloseCase,
 }: SidebarProps) {
@@ -115,6 +117,23 @@ export function Sidebar({
         >
           <LawBookIcon className="h-5 w-5 shrink-0" />
           <span className="flex-1 text-left">Regulations</span>
+        </button>
+
+        {/* Where the models run. Beside the other two because it is the same
+            kind of thing - a property of the platform rather than of a case -
+            and last because it is the one an auditor never has to open. */}
+        <button
+          type="button"
+          onClick={onShowModels}
+          aria-current={view.kind === 'models' ? 'page' : undefined}
+          className={`mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+            view.kind === 'models'
+              ? 'bg-sidebar-active font-semibold text-white shadow-sm'
+              : 'text-slate-700 hover:bg-sidebar-hover hover:text-slate-900'
+          }`}
+        >
+          <LawBookIcon className="h-5 w-5 shrink-0" />
+          <span className="flex-1 text-left">Models</span>
         </button>
 
         {openCases.length > 0 ? (

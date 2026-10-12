@@ -1325,3 +1325,33 @@ export async function readPublishedRules(includeRetired = false): Promise<Publis
   const wire = await request<WirePublishedRule[]>(`/rules/published${query}`)
   return wire.map(toPublished)
 }
+
+/* ------------------------------------------------------- the models answering */
+
+/** One set of models a deployment offers, and what it would serve each role. */
+export interface ModelProfile {
+  name: string
+  resolves: Record<string, string>
+}
+
+export interface ModelProfiles {
+  /** The chosen profile, or null for the models the deployment configures. */
+  chosen: string | null
+  offered: ModelProfile[]
+  /** What the deployment's own configuration resolves to. */
+  configured: Record<string, string>
+  /** What is answering now. The point of the screen: resolved, not restated. */
+  serving: Record<string, string>
+}
+
+export async function readModelProfiles(): Promise<ModelProfiles> {
+  return request<ModelProfiles>('/llm/profiles')
+}
+
+export async function chooseModelProfile(profile: string | null): Promise<ModelProfiles> {
+  await request<unknown>('/llm/profile', {
+    method: 'PUT',
+    body: JSON.stringify({ profile }),
+  })
+  return readModelProfiles()
+}

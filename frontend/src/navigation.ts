@@ -139,4 +139,6 @@ export type View =
   | { kind: 'rules' }
   /** The regulatory corpus: what is loaded, and whether retrieval reaches it. */
   | { kind: 'regulations' }
+  /** Which models the platform answers on. A deployment setting, not an audit one. */
+  | { kind: 'models' }
   | { kind: 'case'; caseId: string; tab: TabKey }
