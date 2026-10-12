@@ -1706,16 +1706,23 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: (
         "The taxpayer's import listing against their purchase register"
     ),
-    ReconciliationKind.BOOKS_REVENUE: "Revenue in the books",
-    ReconciliationKind.BOOKS_REVENUE_VS_RETURN: "What the books earned, against the return",
-    ReconciliationKind.BOOKS_OUTPUT_VAT: "The output VAT control account",
-    ReconciliationKind.BOOKS_INPUT_VAT: "The input VAT control account",
-    ReconciliationKind.BOOKS_NET_VAT: "The net VAT position in the books",
-    ReconciliationKind.BOOKS_FIXED_ASSETS: "Capital imports and fixed assets",
-    ReconciliationKind.BOOKS_INVENTORY: "Purchases, inventory and cost of sales",
-    ReconciliationKind.BOOKS_INVENTORY_VS_SALES: "Stock released against supplies declared",
-    ReconciliationKind.BOOKS_RECEIVABLES: "Customers billed against supplies declared",
-    ReconciliationKind.BOOKS_OTHER_INCOME: "Other income and its treatment",
+    # The books comparisons are named "what against what", in the terms an
+    # auditor reconciling a trial balance uses, so the title alone says which
+    # two figures were put side by side.
+    ReconciliationKind.BOOKS_REVENUE: "TB Revenue vs. Sales Register",
+    ReconciliationKind.BOOKS_REVENUE_VS_RETURN: (
+        "Revenue, Customer Advances & Other Income vs. VAT Return Sales"
+    ),
+    ReconciliationKind.BOOKS_OUTPUT_VAT: "TB Output VAT vs. VAT Return Output VAT",
+    ReconciliationKind.BOOKS_INPUT_VAT: "TB Input VAT vs. VAT Return Input VAT",
+    ReconciliationKind.BOOKS_NET_VAT: "TB Net VAT Position vs. VAT Return",
+    # Fixed asset accounts only: capital work in progress is not read by this
+    # comparison, so the title does not say it is.
+    ReconciliationKind.BOOKS_FIXED_ASSETS: "Customs Imports vs. Fixed Asset Additions",
+    ReconciliationKind.BOOKS_INVENTORY: "Purchases vs. Inventory / Cost of Sales",
+    ReconciliationKind.BOOKS_INVENTORY_VS_SALES: "Inventory Credit Movement vs. Declared Sales",
+    ReconciliationKind.BOOKS_RECEIVABLES: "Customer Debit Movement vs. VAT-Inclusive Sales",
+    ReconciliationKind.BOOKS_OTHER_INCOME: "Other Income vs. VAT Treatment",
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: "Customer receipts against revenue",
     ReconciliationKind.BANK_RECEIPTS_VS_RETURN: "Customer receipts against declared sales",
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "Supplier payments against purchases",
