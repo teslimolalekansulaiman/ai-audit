@@ -356,6 +356,12 @@ export interface RuleResult {
       group, transaction - so the count is said in the word true of it. */
   unit: string
   amountAffected: string | null; vatImpact: string | null
+  /** The tax at stake only if the question the check raises is answered one
+      way - two suppliers' identical milestones being one piece of work. */
+  conditionalVat?: string | null
+  /** The lines it took issue with, where every finding named one and there
+      were few enough to list. How a screen sees two entries are one cause. */
+  lineIds?: string[]
   metrics: Record<string, string>; skippedReason: string | null; summary: string
   /**
    * What a limitation of the file says about this finding - established before
@@ -700,6 +706,8 @@ export interface ConsolidatedIssue {
   restedOn: string[]
   references: string[]
   memberIds: string[]
+  /** The lines it is about, where every member names one. */
+  lineIds?: string[]
 }
 
 /** One canonical field, and how much of it the file supplied. */
@@ -867,6 +875,9 @@ export interface Reconciliation {
   explained: string | null
   unexplained: string | null
   declaredSource: string; reconstructedSource: string; items: ReconciliationItem[]
+  /** What the two figures are, as the round recorded them, where they are not
+      a declaration and a reconstruction. Empty on rounds stored before. */
+  sides?: string[]
   /**
    * The accounts this comparison was drawn from, as the chart names them.
    *
@@ -1134,6 +1145,9 @@ export interface ReconciliationSide {
   attribution: Attribution | null
   /** What this side leaves unexplained at the comparison that stands for it. */
   unexplainedVat: string | null
+  /** How many residuals drawn on this side someone has to account for, its
+      own and any part of its pictures measured on another side. */
+  residuals?: number
   entries: Reconciliation[]
   /** Every closed loop of sources this side makes. Empty on the net position
    *  and on cash, which is a statement rather than an omission: nothing joins

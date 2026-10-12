@@ -687,6 +687,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.EXPORTS_VS_SALES,
+        sides=("Sales register", "Export declarations"),
         title="Export declarations against the sales register",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.CUSTOMS_EXPORT, DatasetKind.SALES_REGISTER}),
@@ -717,6 +718,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS,
+        sides=("Export listing", "Export declarations"),
         title="The taxpayer's export listing against the declarations customs cleared",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_EXPORTS, DatasetKind.CUSTOMS_EXPORT}),
@@ -746,6 +748,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES,
+        sides=("Export listing", "Sales register"),
         title="The taxpayer's export listing against their sales register",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_EXPORTS, DatasetKind.SALES_REGISTER}),
@@ -770,6 +773,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS,
+        sides=("Import listing", "Import declarations"),
         title="The taxpayer's import listing against the declarations customs cleared",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_IMPORTS, DatasetKind.CUSTOMS_IMPORT}),
@@ -794,6 +798,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES,
+        sides=("Import listing", "Purchase register"),
         title="The taxpayer's import listing against their purchase register",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TAXPAYER_IMPORTS, DatasetKind.PURCHASE_REGISTER}),
@@ -1160,6 +1165,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
 _CASH: tuple[ReconSpec, ...] = (
     ReconSpec(
         kind=ReconciliationKind.BANK_RECEIPTS_VS_SALES,
+        sides=("Sales register", "Bank statement"),
         title="Customer receipts against recorded revenue",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset({DatasetKind.BANK_STATEMENT, DatasetKind.SALES_REGISTER}),
@@ -1316,6 +1322,7 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
+        sides=("Purchase register", "VAT return"),
         title="Purchases dated outside the period against the tax claimed",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset({DatasetKind.PURCHASE_REGISTER, DatasetKind.VAT_RETURN}),
@@ -1337,6 +1344,7 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.CREDIT_NOTES_VS_SALES,
+        sides=("Credit notes", "Naming an invoice on the register"),
         title="Credit notes against the sales they reduce",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset(

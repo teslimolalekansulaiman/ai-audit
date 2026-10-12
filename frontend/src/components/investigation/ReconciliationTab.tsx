@@ -314,6 +314,10 @@ export function Side({ caseId, round, side }: {
   const gap = side.unexplainedVat === null ? null : Number(side.unexplainedVat)
   const settled = gap !== null && Math.abs(gap) < 1
   const isOverview = side.side === 'OVERVIEW'
+  // Residuals anywhere on the side, not only the headline's. A headline that
+  // agrees says nothing about the rest: case 7's purchases were headed
+  // "Reconciles" twice above two reverse-charge residuals.
+  const open = side.residuals ?? 0
 
   return (
     <section
@@ -333,8 +337,16 @@ export function Side({ caseId, round, side }: {
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">{side.reading}</p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <QuestionChip question={side.verdict.question} />
-          {gap === null ? null : (
+          {/* A question only. That the headline reconciles is the pill
+              beside it, and the two said "Reconciles" twice. */}
+          {side.verdict.question === 'RECONCILED' ? null : (
+            <QuestionChip question={side.verdict.question} />
+          )}
+          {(gap === null || settled) && open > 0 ? (
+            <span className="inline-flex items-center rounded-full bg-rose-50 px-3 py-1 text-xs font-medium text-rose-700 ring-1 ring-rose-200 ring-inset">
+              {open === 1 ? '1 residual to account for' : `${open} residuals to account for`}
+            </span>
+          ) : gap === null ? null : (
             <span
               className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ${
                 settled

@@ -277,6 +277,9 @@ def _duplicates(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
                     amount=duplicated,
                     vat_impact=vat or None,
                     row_id=lines[1].row_id,
+                    # The line it repeats, and any further repeats, drawn
+                    # together with it.
+                    with_rows=(lines[0].row_id, *(line.row_id for line in lines[2:])),
                     dataset_id=view.dataset_id,
                 )
             )
@@ -289,6 +292,7 @@ def _duplicates(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             exceptions=exceptions,
             amount_affected=exposure,
             metrics={"duplicated_declarations": str(len(exceptions)), "value_repeated": str(exposure)},
+            unit="declaration",
         )
 
     return check

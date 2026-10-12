@@ -33,7 +33,7 @@ import type {
 } from '../../investigation/types'
 import { AffectedLines } from './AffectedLines'
 import { ObservationRow } from './DocumentObservations'
-import { observationUnder, validationGroups } from './validationRail'
+import { foldedCount, observationUnder, validationGroups } from './validationRail'
 import type { ValidationGroup, ValidationRow } from './validationRail'
 import { AskTaxpayer } from './AskTaxpayer'
 import { IssueDecision } from './IssueDecision'
@@ -113,7 +113,12 @@ export function ValidationFindings({
   const current = flat.find((row) => row.id === picked) ?? flat[0] ?? null
 
   const totals: Record<Tab, number> = {
-    open: sections.reduce((n, s) => n + s.warnings + s.exceptions, 0) + issues.length,
+    // Less the checks shown under a cause with the same lines: the count is
+    // of the findings on the rail, and those are one finding each.
+    open:
+      sections.reduce((n, s) => n + s.warnings + s.exceptions, 0) +
+      issues.length -
+      foldedCount(sections, issues),
     passed: sections.reduce((n, s) => n + s.passed, 0),
     notRun: sections.reduce((n, s) => n + s.notRun, 0),
   }
@@ -198,6 +203,7 @@ export function ValidationFindings({
                 caseId={caseId}
                 issue={current.issue}
                 members={members}
+                alsoRaisedBy={current.alsoRaisedBy}
                 onDecided={onDecided}
               />
             ) : current.kind === 'observation' ? (
@@ -301,11 +307,15 @@ export function DecisionDetail({
   caseId,
   issue,
   members,
+  alsoRaisedBy = [],
   onDecided,
 }: {
   caseId: string
   issue: ConsolidatedIssue
   members: Map<string, SpecException>
+  /** Checks that took issue with exactly these lines, shown here rather than
+      listed again as findings of their own. */
+  alsoRaisedBy?: RuleResult[]
   onDecided: () => void
 }) {
   const rows = issue.memberIds.map((id) => members.get(id)).filter((r): r is SpecException => !!r)
@@ -341,6 +351,27 @@ export function DecisionDetail({
             : []),
         ]}
       />
+
+      {alsoRaisedBy.length > 0 ? (
+        <div className="rounded-lg border border-sand-rule bg-sand-paper px-4 py-3">
+          <p className="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+            Also found by
+          </p>
+          <ul className="mt-1.5 space-y-2">
+            {alsoRaisedBy.map((check) => (
+              <li key={check.ruleCode} className="text-[13px] leading-relaxed text-ink-soft">
+                <span className="font-medium text-ink">{check.ruleName}</span>{' '}
+                <span className="font-mono text-[11px] text-ink-faint">{check.ruleCode}</span>
+                <span className="block">{check.summary}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] text-ink-faint">
+            The same {count(issue.count)} transaction(s), so one finding rather than{' '}
+            {alsoRaisedBy.length === 1 ? 'two' : `${alsoRaisedBy.length + 1}`}.
+          </p>
+        </div>
+      ) : null}
 
       {issue.example ? (
         <Block label="What it looks like on one transaction">{issue.example}</Block>
@@ -460,7 +491,12 @@ export function CheckDetail({
             // Counted in what the check counted: a statement of six rows with
             // seven missing columns read as seven rows out of six.
             [`${tookIssue(result.unit)} it took issue with`, passed ? '0' : String(result.recordsAffected)],
-            ['VAT in question', result.vatImpact ? sar(result.vatImpact) : 'none calculable'],
+            // A figure that holds only if the question is answered one way is
+            // said as that. "None calculable" beside a summary stating SAR
+            // 9,641,250.00 at stake said the check had not counted what it had.
+            !result.vatImpact && result.conditionalVat
+              ? ['VAT at stake if confirmed', sar(result.conditionalVat)]
+              : ['VAT in question', result.vatImpact ? sar(result.vatImpact) : 'none calculable'],
           ]}
           lead={passed}
         />

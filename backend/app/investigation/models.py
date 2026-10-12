@@ -601,6 +601,11 @@ class RuleResult(Base):
     unit: Mapped[str] = mapped_column(String(16), nullable=False, default="row", server_default="row")
     amount_affected: Mapped[Decimal | None] = _money(nullable=True)
     vat_impact: Mapped[Decimal | None] = _money(nullable=True)
+    #: The tax at stake only if the question the check raises is answered one
+    #: way - the same amount from two suppliers being one piece of work. Kept
+    #: apart from :attr:`vat_impact`, which is measured, so neither is read as
+    #: the other; without it the screen called a stated figure "none calculable".
+    conditional_vat: Mapped[Decimal | None] = _money(nullable=True)
     #: Named figures behind the result, e.g. declared / reconstructed / tolerance.
     metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     #: Set only when status is NOT_RUN; names the dataset that was missing.
@@ -745,6 +750,12 @@ class Reconciliation(Base):
     #: needs to know which ones, and until this column the engine knew and
     #: reported only the count.
     references: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: What each of the two figures is, as their columns are headed, where they
+    #: are not a declaration and a reconstruction. Stated by the builder, which
+    #: knows: the declarations against the purchase records stand on opposite
+    #: sides depending on whether they could be matched. Empty where the
+    #: catalogue's names, or the plain ones, are the truth of it.
+    sides: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
     #: What this comparison read that nobody had settled. The chart, where it
     #: reads the books: a figure built from accounts a model proposed roles for
     #: is a real figure on a basis an auditor has not agreed, and a residual is

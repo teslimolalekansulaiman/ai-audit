@@ -54,6 +54,13 @@ function identityValues(line: ExceptionLine): Set<string> {
 const ROW_KEYS = new Set(['row', 'row_number'])
 
 /**
+ * The keys a check lists its lines under, one entry per line - their rows,
+ * names, dates and descriptions. Where the lines are drawn above, each is
+ * already there in full, and the list is the same thing said a second time.
+ */
+const LISTS_THE_LINES = new Set(['rows', 'lines', 'dates', 'as_described'])
+
+/**
  * What the check measured on a line, in the order it wrote it. A figure is
  * left out only where it repeats what already names the line - the row number
  * a check copied, the supplier's name - so nothing it measured is lost and
@@ -69,8 +76,8 @@ function figures(row: RuleExceptionRow, lines: ExceptionLine[]): [string, string
       // read as the label: "A50_LIMB_UNPLACED" is the engine's word for it.
       if (computed[`${key}_label`]) return false
       if (named === null) return true
-      // The row numbers a group check lists are on the lines themselves.
-      if (key === 'rows' && lines.length > 1) return false
+      // What a group check lists about its lines is on the lines themselves.
+      if (LISTS_THE_LINES.has(key) && lines.length > 1) return false
       return !ROW_KEYS.has(key) && !named.has(String(value).trim())
     })
     .map(([key, value]): [string, string] => [key.endsWith('_label') && key.slice(0, -6) in computed ? key.slice(0, -6) : key, String(value)])

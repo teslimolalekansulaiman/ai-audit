@@ -256,7 +256,12 @@ export function units(unit: string | null | undefined): string {
  * catalogue says they are not - a trial balance is neither, and a books
  * comparison headed it "Declared" called the books a declaration.
  */
-export function sidesOf(entry: Pick<Reconciliation, 'guidance'>): [string, string] {
+export function sidesOf(entry: Pick<Reconciliation, 'guidance' | 'sides'>): [string, string] {
+  // The round's own record first: which document stands on which side can
+  // depend on how the comparison was drawn, which only the round knows. The
+  // catalogue's names stand in on a round stored before they were kept.
+  const recorded = entry.sides ?? []
+  if (recorded.length === 2) return [recorded[0], recorded[1]]
   const named = entry.guidance?.sides ?? []
   return named.length === 2 ? [named[0], named[1]] : ['Declared', 'Reconstructed']
 }

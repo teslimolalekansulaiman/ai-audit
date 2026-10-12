@@ -328,12 +328,14 @@ def _identity(ctx: RuleContext) -> RuleOutcome:
     ]
     by_code: dict[str, set[str]] = defaultdict(set)
     rows_of: dict[tuple[str, str], list[int]] = defaultdict(list)
+    lines_of: dict[str, list[LedgerAccountView]] = defaultdict(list)
     for account in view.accounts:
         code = (account.gl_account_code or "").strip()
         name = " ".join((account.account_name or "").split())
         if code and name:
             by_code[code].add(name)
             rows_of[(code, name)].append(account.row_number)
+            lines_of[code].append(account)
     inconsistent = {code: names for code, names in by_code.items() if len(names) > 1}
 
     metrics = {
@@ -353,7 +355,7 @@ def _identity(ctx: RuleContext) -> RuleOutcome:
         ExceptionRecord(
             reference=f"row {account.row_number}",
             computed={
-                "state": "NO IDENTITY",
+                "state": "Names no account",
                 # What else the row says, which is what tells a subtotal or a
                 # heading from an account somebody left unlabelled.
                 "what_the_row_states": "; ".join(
@@ -371,9 +373,13 @@ def _identity(ctx: RuleContext) -> RuleOutcome:
             reference=code,
             computed={
                 "names": " | ".join(f"{name} ({_rows(rows_of[(code, name)])})" for name in sorted(names)),
-                "state": "ONE CODE, SEVERAL NAMES",
+                "state": "One code, several names",
                 "consequence": "A mapping confirmed against this code would not say which is meant.",
             },
+            # Every row carrying the code, so the screen draws the names side
+            # by side rather than leaving them to be found by row number.
+            row_id=lines_of[code][0].row_id,
+            with_rows=tuple(account.row_id for account in lines_of[code][1:]),
             dataset_id=view.dataset_id,
         )
         for code, names in sorted(inconsistent.items())
@@ -389,6 +395,10 @@ def _identity(ctx: RuleContext) -> RuleOutcome:
         records_evaluated=len(view.accounts),
         exceptions=exceptions,
         metrics=metrics,
+        # A code is counted once however many rows carry it. Where only rows
+        # are at fault the count is of rows; where codes are too, it is of
+        # what the check took issue with, which is both.
+        unit="code" if not nameless else "row" if not inconsistent else "item",
     )
 
 
@@ -444,6 +454,9 @@ def _duplicates(ctx: RuleContext) -> RuleOutcome:
                 },
                 amount=doubled,
                 row_id=rows[1].row_id,
+                # The row it repeats, and any further repeats: the finding is
+                # about all of them together.
+                with_rows=(rows[0].row_id, *(row.row_id for row in rows[2:])),
                 dataset_id=view.dataset_id,
             )
         )
@@ -456,6 +469,7 @@ def _duplicates(ctx: RuleContext) -> RuleOutcome:
         exceptions=exceptions,
         amount_affected=exposure,
         metrics={"accounts_tested": str(len(identified)), "value_repeated": str(exposure)},
+        unit="code",
     )
 
 

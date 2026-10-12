@@ -449,6 +449,7 @@ def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
         reconstructed=imports.total_value,
         declared_source="Purchase register, sum of amounts excluding VAT",
         reconstructed_source="Import register, sum of the value customs assessed",
+        sides=("Purchase register", "Import declarations"),
     )
     duty = imports.total_duty
     if duty:

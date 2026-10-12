@@ -839,6 +839,7 @@ async def run_round(
             unit=item.outcome.unit,
             amount_affected=item.outcome.amount_affected,
             vat_impact=item.outcome.vat_impact,
+            conditional_vat=item.outcome.conditional_vat,
             metrics=dict(item.outcome.metrics),
             skipped_reason=item.outcome.skipped_reason,
             summary=item.outcome.summary,

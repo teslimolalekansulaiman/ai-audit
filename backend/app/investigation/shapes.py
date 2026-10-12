@@ -42,6 +42,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..investigation.enums import (
+    RECONCILIATION_SIDES,
     DatasetKind,
     ReconciliationKind,
     ReconciliationSide,
@@ -259,8 +260,8 @@ class DrawnSplit:
             name, leg = differing[0]
             how = "" if leg.question else ", and only in the direction that is not a question for it"
             return (
-                f"Only one part differs - {in_a_sentence(name)}{how}. The other agrees with the box "
-                "that declares it."
+                f"Only one part differs - {in_a_sentence(name)}{how}{measured_elsewhere(self.side, leg)}. "
+                "The other agrees with the box that declares it."
             )
         legs = [leg for _, leg in differing]
         opposed = any(leg.difference > 0 for leg in legs) and any(leg.difference < 0 for leg in legs)
@@ -270,6 +271,35 @@ class DrawnSplit:
                 "wrong regime looks like. Read them together before treating either as a shortfall."
             )
         return "The parts differ in the same direction, so the whole population is out, not its split."
+
+
+#: A side of the reconciliation screen, as a sentence names it.
+SIDE_IN_A_SENTENCE: dict[ReconciliationSide, str] = {
+    ReconciliationSide.OVERVIEW: "net position",
+    ReconciliationSide.SALES: "sales",
+    ReconciliationSide.PURCHASES: "purchases",
+    ReconciliationSide.BORDER: "border",
+    ReconciliationSide.BOOKS: "books",
+    ReconciliationSide.CASH: "bank",
+}
+
+
+def measured_elsewhere(side: ReconciliationSide, leg: Leg) -> str:
+    """Where a part drawn here is measured, when that is another side's comparison.
+
+    The import regimes are drawn on the border, and the deferred part is
+    measured against box 9 together with the services the same box declares -
+    a purchases comparison. Drawn here without saying so, the border's picture
+    showed -540,847.53 under a side that said it reconciled, and the figure's
+    own comparison was a screen away with nothing pointing to it.
+    """
+    home = RECONCILIATION_SIDES.get(leg.kind) if leg.kind is not None else None
+    if home is None or home is side:
+        return ""
+    from .recon_labels import BRIDGE_LABELS
+
+    name = BRIDGE_LABELS.get(leg.kind, leg.label)
+    return f", measured on the {SIDE_IN_A_SENTENCE.get(home, home.value.lower())} side under “{name}”"
 
 
 @dataclass(frozen=True, slots=True)

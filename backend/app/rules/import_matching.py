@@ -630,6 +630,7 @@ def bridge_for(ctx: RuleContext, view: CustomsView) -> Bridge:
             t.declaration.reference for t in matching.declarations if t.found is Found.NO_RECORD
         )[:LISTED],
         uncertain=open_value or None,
+        sides=("Import declarations", "Found on the purchase records"),
         # Only one way: what was found cannot exceed what was declared.
         asks=Asks.FIRST_ABOVE,
         open_because=_open_because(matching),
