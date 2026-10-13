@@ -104,8 +104,7 @@ async def read_profiles(session: AsyncSession = Depends(get_session)) -> dict[st
                 # the screen. Reported so the screen can drop its own generic
                 # row for the same thing rather than offering the choice twice
                 # under two names, which is what it did.
-                "is_the_configured_one": settings.with_profile(name).model_dump()
-                == settings.model_dump(),
+                "is_the_configured_one": settings.with_profile(name).model_dump() == settings.model_dump(),
             }
             for name in sorted(offered)
         ],
