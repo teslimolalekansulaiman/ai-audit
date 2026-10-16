@@ -51,16 +51,6 @@ export function Sidebar({
         </span>
       </div>
 
-      {/* Whose platform this is. The hairline rather than a gap, because the
-          authority's mark and the product's name are two marks, not one. */}
-      <div className="mx-5 border-t border-slate-200" />
-      <div className="px-5 py-4">
-        <img
-          src="/zatca-lockup.png"
-          alt="Zakat, Tax and Customs Authority"
-          className="h-11 w-auto"
-        />
-      </div>
       <div className="mx-5 border-t border-slate-200" />
 
       <nav className="flex-1 px-3 py-4" aria-label="Main">
