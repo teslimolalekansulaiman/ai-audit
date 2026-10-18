@@ -156,7 +156,7 @@ export function DetailsTab({
 
       <Panel title="Audit case information">
         <Row label="Audit case ID">
-          <span className="font-mono text-xs font-semibold text-brand-700">{auditCase.caseNumber}</span>
+          <span className="font-mono text-xs font-semibold text-sky-500">{auditCase.caseNumber}</span>
         </Row>
         <Row label="Status">
           <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />

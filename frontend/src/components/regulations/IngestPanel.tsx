@@ -118,7 +118,7 @@ export function IngestPanel({ onIngested }: { onIngested: () => void }) {
               setPreview(null)
               setResult(null)
             }}
-            className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-600 file:px-4 file:py-2 file:text-sm file:font-medium file:text-white"
+            className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-400 file:px-4 file:py-2 file:text-sm file:font-medium file:text-slate-950"
           />
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -294,7 +294,7 @@ export function IngestPanel({ onIngested }: { onIngested: () => void }) {
               type="button"
               disabled={!ready || busy !== null}
               onClick={() => runIngest(false)}
-              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              className="rounded-lg bg-brand-400 px-4 py-2 text-sm font-medium text-slate-950 disabled:opacity-50"
             >
               {busy === 'ingest' ? 'Ingesting…' : 'Ingest and embed'}
             </button>

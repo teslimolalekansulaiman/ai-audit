@@ -5,10 +5,10 @@ import type {
 } from './types'
 
 export const SEVERITY_STYLES: Record<Severity, string> = {
-  CRITICAL: 'bg-rose-50 text-rose-700 ring-rose-200',
-  HIGH: 'bg-amber-50 text-amber-800 ring-amber-200',
-  MEDIUM: 'bg-violet-50 text-violet-700 ring-violet-200',
-  LOW: 'bg-slate-100 text-slate-600 ring-slate-200',
+  CRITICAL: 'bg-rose-500 text-white ring-rose-500',
+  HIGH: 'bg-orange-500 text-slate-950 ring-orange-500',
+  MEDIUM: 'bg-amber-400 text-slate-950 ring-amber-400',
+  LOW: 'bg-slate-300 text-slate-950 ring-slate-300',
   INFO: 'bg-sky-50 text-sky-700 ring-sky-200',
 }
 
@@ -210,10 +210,10 @@ export const PLAIN_STATUS: Record<string, string> = {
 }
 
 export const PRIORITY_STYLES: Record<Priority, string> = {
-  CRITICAL: 'bg-rose-50 text-rose-700 ring-rose-200',
-  HIGH: 'bg-amber-50 text-amber-800 ring-amber-200',
-  MEDIUM: 'bg-violet-50 text-violet-700 ring-violet-200',
-  LOW: 'bg-slate-100 text-slate-600 ring-slate-200',
+  CRITICAL: 'bg-rose-500 text-white ring-rose-500',
+  HIGH: 'bg-orange-500 text-slate-950 ring-orange-500',
+  MEDIUM: 'bg-amber-400 text-slate-950 ring-amber-400',
+  LOW: 'bg-slate-300 text-slate-950 ring-slate-300',
 }
 
 export const EVIDENCE_STATUS_LABELS: Record<EvidenceStatus, string> = {

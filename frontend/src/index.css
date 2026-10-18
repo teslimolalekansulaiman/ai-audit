@@ -1,220 +1,228 @@
 @import 'tailwindcss';
 
 /*
- * Sand, teal, navy, coral - applied by repointing the scales, not by editing
- * two thousand class names.
+ * Deloitte's digital palette, applied by repointing the scales, not by
+ * editing two thousand class names.
  *
- * Every screen already spelled its meaning in Tailwind's palette: slate for
+ * Every screen already spells its meaning in Tailwind's palette: slate for
  * structure, amber for a limitation of the file, rose for tax at risk,
  * emerald for something settled, sky for something merely noted, violet for
- * something the file cannot answer. Those six distinctions are the semantic
- * model, and they are correct. What was wrong was only which hue each one
- * resolved to.
+ * something the file cannot answer. Those distinctions are the semantic model
+ * and they are unchanged. Only the hue each one resolves to has moved:
  *
- * So the scales themselves are redefined here and the components are left
- * alone. `text-slate-500` still means "a caption", `bg-amber-50` still means
- * "this is about the file rather than the taxpayer" - they simply come out
- * sand and gold. A layout cannot drift when nothing but a hex value moved,
- * and the next person to write `ring-rose-200` gets the brand for free.
+ *   structure            cool greys, with black for text
+ *   the primary action   Deloitte Green
+ *   tax at risk          red
+ *   a limitation         yellow
+ *   settled              green
+ *   noted, open          blue
+ *   the file cannot say  teal
  *
- * Each step keeps its predecessor's relative lightness, so every contrast the
- * old palette satisfied, this one satisfies too. The pairs that carry text
- * were checked rather than assumed; the ones worth knowing are noted.
+ * Deloitte Green (#86BC25) is the accent and never text on white: it reaches
+ * 2.2:1 there. It carries black text instead, at 9.2:1, which is why a primary
+ * button is green with black type. The pairs that carry text were checked
+ * rather than assumed; the ones worth knowing are noted.
  */
 @theme {
-  /* ---- The brand's own four, named ------------------------------------ */
-  --color-ink: #0e2447;
-  --color-ink-soft: #253b5c;
-  --color-ink-muted: #5c6b80;
-  --color-ink-faint: #8d97a8;
-  --color-sand: #dac0a2;
-  --color-sand-paper: #faf6f0;
-  --color-sand-rule: #e7d9c6;
-  --color-sand-soft: #f4ebde;
-  --color-teal: #34a0a3;
-  --color-teal-ink: #1f7b7e;
-  --color-teal-soft: #e0f0f0;
-  --color-coral: #ff7f51;
-  --color-coral-ink: #b23a20;
-  --color-coral-soft: #fdeadf;
-  --color-gold: #c08a3e;
-  --color-gold-ink: #7a5c22;
-  --color-gold-soft: #f8f0e0;
-
+  /* ---- Named tokens ------------------------------------------------------ */
+  --color-ink: #000000;
+  --color-ink-soft: #26282a;
+  --color-ink-muted: #53565a;
+  --color-ink-faint: #75787b;
+  --color-sand: #bbbcbc;
+  --color-sand-paper: #f4f4f2;
+  --color-sand-rule: #dadad7;
+  --color-sand-soft: #ececea;
+  /* Deloitte Green, for dots, bars and rings. Text takes teal-ink. */
+  --color-teal: #86bc25;
+  --color-teal-ink: #046a38;
+  --color-teal-soft: #eef6e1;
   /*
-   * The pressed state, and the one colour that had to be derived rather than
-   * chosen. Selection is coral because the thing you picked and the thing at
-   * risk are the two things worth an auditor's eye, and one language for both
-   * is less to learn than two. But white on the bright coral is 2.5:1 and
-   * unreadable, so a pressed item is this deepened coral instead, where white
-   * reaches 4.6:1. Bright coral keeps the stripes, bars and rails, where
-   * nothing has to be read.
+   * Attention. Deloitte orange for a warning's stripes and bars; red for what
+   * requires review, as a rail and as text, on a red tint. The red is a step
+   * darker than Deloitte Red so it reads as text: 6.4:1 on white, 5.5:1 on
+   * its tint.
    */
-  --color-coral-deep: #cc4a24;
+  --color-coral: #ed8b00;
+  --color-coral-ink: #b82217;
+  --color-coral-soft: #fceae8;
+  --color-gold: #ffcd00;
+  --color-gold-ink: #6e5800;
+  --color-gold-soft: #fff6cf;
+
+  /* The focus ring and the pressed state. White on it is 4.8:1. */
+  --color-coral-deep: #b35900;
 
   /*
-   * The authority's own ramp, sampled off the emblem: blue at one edge,
-   * green at the other. It draws the rule under the masthead and anything
-   * that shows a share of a whole.
+   * The authority's own ramp, sampled off the emblem. Nothing draws with it
+   * since the emblem left the sidebar; kept so nothing that names it breaks.
    */
   --color-zatca-blue: #119ed1;
   --color-zatca-teal: #48b4b4;
   --color-zatca-green: #55be95;
 
-  /* ---- slate: structure. Ink above the midpoint, sand below it. -------- */
-  --color-slate-50: #f9f4ec;
-  --color-slate-100: #f2e9dc;
-  --color-slate-200: #e7d9c6;
-  --color-slate-300: #d6bfa4;
-  --color-slate-400: #8d97a8;
-  --color-slate-500: #5c6b80;
-  --color-slate-600: #47566b;
-  --color-slate-700: #35455e;
-  --color-slate-800: #253b5c;
-  --color-slate-900: #0e2447;
-  --color-slate-950: #081a35;
+  /* ---- slate: structure. Cool greys, black for text. ------------------- */
+  --color-slate-50: #f7f7f6;
+  --color-slate-100: #efefee;
+  --color-slate-200: #e2e2e0;
+  --color-slate-300: #d0d0ce;
+  --color-slate-400: #97999b;
+  --color-slate-500: #63666a;
+  --color-slate-600: #53565a;
+  --color-slate-700: #3a3c3f;
+  --color-slate-800: #1f2021;
+  --color-slate-900: #000000;
+  --color-slate-950: #000000;
 
   /* ---- amber: a limitation of the file, never a failing of the taxpayer  */
-  --color-amber-50: #faf2e0;
-  --color-amber-100: #f4e6c5;
-  --color-amber-200: #e9d3a4;
-  --color-amber-300: #dbb978;
-  --color-amber-400: #c9a054;
-  --color-amber-500: #c08a3e;
-  --color-amber-600: #a47432;
-  --color-amber-700: #8a6828;
-  --color-amber-800: #77591f;
-  --color-amber-900: #5b4418;
+  --color-amber-50: #fff8dc;
+  --color-amber-100: #fff0b8;
+  --color-amber-200: #ffe48a;
+  --color-amber-300: #ffd95c;
+  --color-amber-400: #ffcd00;
+  --color-amber-500: #e0b400;
+  --color-amber-600: #a88700;
+  --color-amber-700: #806600;
+  --color-amber-800: #6e5800;
+  --color-amber-900: #4d3d00;
+  --color-amber-950: #332800;
 
-  /* ---- rose: tax at risk. 500 and 600 carry white, so both are deepened. */
-  --color-rose-50: #fdeadf;
-  --color-rose-100: #fbd8c6;
-  --color-rose-200: #f5c0a6;
-  --color-rose-300: #eda283;
-  --color-rose-400: #e07a53;
-  --color-rose-500: #c9491f;
-  --color-rose-600: #b23a20;
-  --color-rose-700: #9c3220;
-  --color-rose-800: #85291a;
-  --color-rose-900: #6d2215;
+  /* ---- rose: tax at risk. 500 and darker carry white text. ------------ */
+  --color-rose-50: #fceae8;
+  --color-rose-100: #f9d5d1;
+  --color-rose-200: #f2b0a9;
+  --color-rose-300: #e9857a;
+  --color-rose-400: #e05547;
+  --color-rose-500: #da291c;
+  --color-rose-600: #b82217;
+  --color-rose-700: #961b12;
+  --color-rose-800: #74150e;
+  --color-rose-900: #52100a;
 
-  /* red and orange answer to the same meaning; they resolve to the same hue. */
-  --color-red-50: #fdeadf;
-  --color-red-100: #fbd8c6;
-  --color-red-200: #f5c0a6;
-  --color-red-500: #c9491f;
-  --color-red-600: #b23a20;
-  --color-red-700: #9c3220;
-  --color-red-800: #85291a;
-  --color-orange-50: #fdeadf;
-  --color-orange-100: #fbd8c6;
-  --color-orange-200: #f5c0a6;
-  --color-orange-500: #c9491f;
-  --color-orange-600: #b23a20;
-  --color-orange-700: #9c3220;
+  /* red answers to the same meaning as rose and resolves to the same hue. */
+  --color-red-50: #fceae8;
+  --color-red-100: #f9d5d1;
+  --color-red-200: #f2b0a9;
+  --color-red-500: #da291c;
+  --color-red-600: #b82217;
+  --color-red-700: #961b12;
+  --color-red-800: #74150e;
 
-  /* ---- emerald / green / teal: examined, and settled. ------------------ */
-  --color-emerald-50: #e0f0f0;
-  --color-emerald-100: #c6e6e6;
-  --color-emerald-200: #a4d8d9;
-  --color-emerald-300: #7cc5c7;
-  --color-emerald-400: #4faaad;
-  --color-emerald-500: #26898c;
-  --color-emerald-600: #1f7b7e;
-  --color-emerald-700: #1a686b;
-  --color-emerald-800: #14565a;
-  --color-emerald-900: #0f4446;
-  --color-green-50: #e0f0f0;
-  --color-green-100: #c6e6e6;
-  --color-green-200: #a4d8d9;
-  --color-green-500: #26898c;
-  --color-green-600: #1f7b7e;
-  --color-green-700: #1a686b;
-  --color-green-800: #14565a;
-  --color-teal-50: #e0f0f0;
-  --color-teal-100: #c6e6e6;
-  --color-teal-200: #a4d8d9;
-  --color-teal-500: #26898c;
-  --color-teal-600: #1f7b7e;
-  --color-teal-700: #1a686b;
-  --color-teal-800: #14565a;
+  /* orange: Deloitte orange - a high severity, a reminder that is due. It
+     carries black text, at 8.3:1. */
+  --color-orange-50: #fdf1e0;
+  --color-orange-100: #fbe0bc;
+  --color-orange-200: #f8c98a;
+  --color-orange-300: #f4ae52;
+  --color-orange-400: #f09a24;
+  --color-orange-500: #ed8b00;
+  --color-orange-600: #c27200;
+  --color-orange-700: #9a5a00;
+  --color-orange-800: #7a4700;
+  --color-orange-900: #5c3500;
 
-  /* ---- sky / cyan / blue: noted, open, new - the emblem's blue edge. ---- */
-  --color-sky-50: #e4f3fb;
-  --color-sky-100: #c6e6f6;
-  --color-sky-200: #9ed5ee;
-  --color-sky-300: #6cbfe3;
-  --color-sky-400: #2fa6d5;
-  --color-sky-500: #119ed1;
-  --color-sky-600: #0f84af;
-  --color-sky-700: #0e6f96;
-  --color-sky-800: #0b5a7b;
-  --color-sky-900: #094760;
-  --color-cyan-50: #e4f3fb;
-  --color-cyan-100: #c6e6f6;
-  --color-cyan-200: #9ed5ee;
-  --color-cyan-500: #119ed1;
-  --color-cyan-700: #0e6f96;
-  --color-blue-50: #e4f3fb;
-  --color-blue-100: #c6e6f6;
-  --color-blue-200: #9ed5ee;
-  --color-blue-500: #119ed1;
-  --color-blue-600: #0f84af;
-  --color-blue-700: #0e6f96;
-  --color-blue-800: #0b5a7b;
+  /* ---- emerald / green / teal: examined, and settled. Deloitte greens. -- */
+  --color-emerald-50: #eef6e1;
+  --color-emerald-100: #dcedc3;
+  --color-emerald-200: #c2e09a;
+  --color-emerald-300: #a4cf63;
+  --color-emerald-400: #86bc25;
+  --color-emerald-500: #43b02a;
+  --color-emerald-600: #26890d;
+  --color-emerald-700: #046a38;
+  --color-emerald-800: #2c5234;
+  --color-emerald-900: #1e3a24;
+  --color-green-50: #eef6e1;
+  --color-green-100: #dcedc3;
+  --color-green-200: #c2e09a;
+  --color-green-500: #43b02a;
+  --color-green-600: #26890d;
+  --color-green-700: #046a38;
+  --color-green-800: #2c5234;
+  --color-teal-50: #eef6e1;
+  --color-teal-100: #dcedc3;
+  --color-teal-200: #c2e09a;
+  --color-teal-300: #a4cf63;
+  --color-teal-500: #43b02a;
+  --color-teal-600: #26890d;
+  --color-teal-700: #046a38;
+  --color-teal-800: #2c5234;
 
-  /*
-   * violet / purple / indigo: the file cannot answer. A deeper steel blue,
-   * so it stays distinct from sky (merely noted) without adding a fifth hue.
-   */
-  --color-violet-50: #e9eff5;
-  --color-violet-100: #d2e0ec;
-  --color-violet-200: #aec8dc;
-  --color-violet-300: #82a9c6;
-  --color-violet-400: #5b8fb3;
-  --color-violet-500: #3d7ea6;
-  --color-violet-600: #336d91;
-  --color-violet-700: #2a5f80;
-  --color-violet-800: #234f6b;
-  --color-violet-900: #1c3f56;
-  --color-purple-50: #e9eff5;
-  --color-purple-100: #d2e0ec;
-  --color-purple-200: #aec8dc;
-  --color-purple-500: #3d7ea6;
-  --color-purple-700: #2a5f80;
-  --color-indigo-50: #e9eff5;
-  --color-indigo-100: #d2e0ec;
-  --color-indigo-200: #aec8dc;
-  --color-indigo-500: #3d7ea6;
-  --color-indigo-600: #336d91;
-  --color-indigo-700: #2a5f80;
+  /* ---- sky / cyan / blue: noted, open, new. Deloitte blues. ------------ */
+  --color-sky-50: #e5f3fa;
+  --color-sky-100: #c7e6f5;
+  --color-sky-200: #a0d2ec;
+  --color-sky-300: #62b5e5;
+  --color-sky-400: #00a3e0;
+  --color-sky-500: #0076a8;
+  --color-sky-600: #006496;
+  --color-sky-700: #005587;
+  --color-sky-800: #003f66;
+  --color-sky-900: #012169;
+  --color-cyan-50: #e5f3fa;
+  --color-cyan-100: #c7e6f5;
+  --color-cyan-200: #a0d2ec;
+  --color-cyan-500: #0076a8;
+  --color-cyan-700: #005587;
+  --color-cyan-800: #003f66;
+  --color-blue-50: #e5f3fa;
+  --color-blue-100: #c7e6f5;
+  --color-blue-200: #a0d2ec;
+  --color-blue-500: #0076a8;
+  --color-blue-600: #006496;
+  --color-blue-700: #005587;
+  --color-blue-800: #003f66;
 
   /*
-   * brand: the primary action. It was the national green; it is now the
-   * teal the rest of the palette is built around, so a primary button and a
-   * check that passed no longer argue with each other.
+   * violet / purple / indigo: the file cannot answer. Deloitte teals, so it
+   * stays distinct from sky (merely noted) without adding another hue.
    */
-  --color-brand-50: #e0f0f0;
-  --color-brand-100: #c6e6e6;
-  --color-brand-200: #a4d8d9;
-  --color-brand-300: #7cc5c7;
-  --color-brand-400: #4faaad;
-  --color-brand-500: #26898c;
-  --color-brand-600: #1f7b7e;
-  --color-brand-700: #1a686b;
-  --color-brand-800: #14565a;
-  --color-brand-900: #0f4446;
+  --color-violet-50: #e3f2ee;
+  --color-violet-100: #c9e7df;
+  --color-violet-200: #9dd4cf;
+  --color-violet-300: #6fc2b4;
+  --color-violet-400: #00abab;
+  --color-violet-500: #0097a9;
+  --color-violet-600: #007680;
+  --color-violet-700: #005f67;
+  --color-violet-800: #004f59;
+  --color-violet-900: #003a41;
+  --color-violet-950: #002a2f;
+  --color-purple-50: #e3f2ee;
+  --color-purple-100: #c9e7df;
+  --color-purple-200: #9dd4cf;
+  --color-purple-500: #0097a9;
+  --color-purple-700: #005f67;
+  --color-indigo-50: #e3f2ee;
+  --color-indigo-100: #c9e7df;
+  --color-indigo-200: #9dd4cf;
+  --color-indigo-500: #0097a9;
+  --color-indigo-600: #007680;
+  --color-indigo-700: #005f67;
 
   /*
-   * The rail. It was ink; option B makes the whole application paper, rail
-   * included, so colour appears only where something is being asserted.
-   * Active is the brand teal, the same as every other selected thing - it was
-   * the deepened coral, which put the "you are here" mark in the same hue as
-   * "this needs review".
+   * brand: the primary action, in Deloitte's greens. 400 is Deloitte Green
+   * itself and carries black text; 600 carries white at 4.5:1, 700 is the
+   * green that reads as text.
    */
-  --color-sidebar: #f2e9dc;
-  --color-sidebar-hover: #e8dac4;
-  --color-sidebar-active: #1f7b7e;
+  --color-brand-50: #eef6e1;
+  --color-brand-100: #dcedc3;
+  --color-brand-200: #c2e09a;
+  --color-brand-300: #a4cf63;
+  --color-brand-400: #86bc25;
+  --color-brand-500: #43b02a;
+  --color-brand-600: #26890d;
+  --color-brand-700: #046a38;
+  --color-brand-800: #2c5234;
+  --color-brand-900: #1e3a24;
+
+  /*
+   * The rail: black, with Deloitte Green as its one accent. The active item
+   * is a step lighter than the rail and carries a green bar.
+   */
+  --color-sidebar: #000000;
+  --color-sidebar-hover: #1a1a1a;
+  --color-sidebar-active: #1f1f1f;
 
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
@@ -246,7 +254,7 @@
 @layer components {
   .field-input {
     @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900
-      placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20
+      placeholder:text-slate-400 focus:border-slate-900 focus:ring-2 focus:ring-brand-400/40
       focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500;
   }
 
@@ -254,9 +262,10 @@
     @apply border-rose-400 focus:border-rose-500 focus:ring-rose-500/20;
   }
 
+  /* Deloitte Green with black type: white on this green is 2.2:1, black is 9.2:1. */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm
-      font-semibold text-white shadow-sm transition hover:bg-brand-700 active:bg-brand-800
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-400 px-4 py-2 text-sm
+      font-semibold text-slate-950 shadow-sm transition hover:bg-brand-500 active:bg-brand-500
       disabled:cursor-not-allowed disabled:opacity-50;
   }
 
@@ -275,14 +284,11 @@
    * Selected. One class for every tab, pill and rail item that is currently
    * chosen, so "pressed" looks the same wherever an auditor meets it.
    *
-   * The brand teal, not the coral. Coral does two jobs in this palette -
-   * selection and severity - and on a screen where "require review" is coral
-   * and the tab you are standing on is also coral, the two argue. Severity
-   * keeps it, because that is the one of the two an auditor has to notice.
-   * Selection takes the primary, which is what every primary button already
-   * is, so pressed and primary agree. White on #1f7b7e is 5:1.
+   * Black, so where you are never shares a hue with anything a screen is
+   * asserting: green is the primary action and settled, red is tax at risk.
+   * White on black is 21:1.
    */
   .is-selected {
-    @apply bg-brand-600 text-white;
+    @apply bg-slate-900 text-white;
   }
 }

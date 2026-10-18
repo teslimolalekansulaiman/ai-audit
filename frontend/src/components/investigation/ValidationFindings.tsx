@@ -49,7 +49,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'notRun', label: 'What did not run' },
 ]
 
-/** The rail's colour rules. Bright teal and coral carry no text, so they hold. */
+/** The rail's colour rules. The bright green and orange carry no text, so they hold. */
 const SEVERITY_RAIL: Record<string, string> = {
   CRITICAL: 'bg-coral-ink',
   HIGH: 'bg-coral',
@@ -63,7 +63,7 @@ const SEVERITY_RAIL: Record<string, string> = {
  *  instrument anyway. */
 const SEVERITY_CHIP: Record<string, string> = {
   CRITICAL: 'bg-coral-soft text-coral-ink',
-  HIGH: 'bg-coral-soft text-coral-ink',
+  HIGH: 'bg-orange-50 text-orange-800',
   MEDIUM: 'bg-gold-soft text-gold-ink',
   LOW: 'bg-slate-100 text-ink-soft',
   INFO: 'bg-slate-100 text-ink-soft',

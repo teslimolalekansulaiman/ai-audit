@@ -357,7 +357,7 @@ export function InvestigationWorkspace({
                 aria-label={waiting > 0 ? `${entry.label}, ${waiting} awaiting you` : undefined}
                 className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-sm font-medium transition ${
                   tab === entry.key
-                    ? 'border-brand-600 text-brand-700'
+                    ? 'border-brand-400 text-slate-900'
                     : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
                 }`}
               >

@@ -63,7 +63,7 @@ import type { ValidationRow } from './validationRail'
 /** Words, not icons. The rail carries no colour blocks at all. */
 const SEVERITY_WORD: Record<string, string> = {
   CRITICAL: 'text-rose-800',
-  HIGH: 'text-rose-700',
+  HIGH: 'text-orange-700',
   MEDIUM: 'text-amber-800',
   LOW: 'text-slate-500',
   INFO: 'text-slate-500',
