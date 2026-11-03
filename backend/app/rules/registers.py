@@ -12,11 +12,13 @@ from decimal import Decimal
 
 from ..domain import article_50
 from ..domain.documents import DocumentKind
-from ..domain.money import quantise
+from ..domain.money import ZERO, quantise
 from ..domain.money import total as sum_money
+from ..domain.vat_return import INPUT_VAT_BOXES, OUTPUT_VAT_BOXES
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from .cells import EMPTY, NOWHERE, Cells
+from .period import left_out_by_the_return
 from .populations import PURCHASE_POPULATIONS, PurchasePopulation, Treatment
 from .registry import (
     ExceptionRecord,
@@ -266,6 +268,28 @@ def _outside_the_period(before: int, after: int, ctx: RuleContext) -> str:
         f"{before + after} invoice(s) fall outside {ctx.period_from} to {ctx.period_to}: "
         + " and ".join(counts)
         + "."
+    )
+
+
+def _the_return_leaves_out(ctx: RuleContext, kind: DatasetKind, rows, outside) -> bool:
+    """Whether the return's VAT is this register's, less the lines dated outside the period.
+
+    The same test the reconciliation runs, on the same boxes the return's own
+    roll-up checks read, so the period check cannot price tax a comparison on
+    the next screen has shown the return never carried.
+    """
+    vat_return = ctx.vat_return()
+    if vat_return is None:
+        return False
+    boxes = OUTPUT_VAT_BOXES if kind is DatasetKind.SALES_REGISTER else INPUT_VAT_BOXES
+    stated = [figure for figure in (vat_return.vat(box) for box in boxes) if figure is not None]
+    if not stated:
+        return False
+    return left_out_by_the_return(
+        ctx,
+        declared=sum(stated, ZERO),
+        whole=sum((row.contributes(row.vat_charged) or ZERO for row in rows), ZERO),
+        outside_the_period=sum((row.contributes(row.vat_charged) or ZERO for row in outside), ZERO),
     )
 
 
@@ -1255,9 +1279,28 @@ def _register_rules(
         # what makes them arrive as the two causes the schedule asks about -
         # rather than as one cause whose rows happen to carry different dates.
         after = sum(1 for r in outside if r.invoice_date > ctx.period_to)
+        summary = _outside_the_period(len(outside) - after, after, ctx)
+        # On a listing no line states the tax that moves with its date - none
+        # is charged, or the buyer accounts for it off the line - so a nil
+        # here would be a figure read from an empty pocket.
+        moved = sum_money(r.vat_charged for r in outside) if document == "register" else None
+        if moved is not None and _the_return_leaves_out(ctx, kind, view.rows, outside):
+            # Still the issue - which period these lines belong to is this
+            # check's question and nobody has answered it. What is answered is
+            # that the return under audit does not carry them, so the tax on
+            # them is not this period's: the register's whole surplus over the
+            # return is these lines, to the tolerance. Priced anyway, it was
+            # the one figure on a case reported three ways and counted into
+            # the VAT under review as though the return had claimed it.
+            moved = None
+            summary += (
+                f" The return's {'output' if kind is DatasetKind.SALES_REGISTER else 'input'} VAT "
+                "agrees with the register's lines inside the period, so this return does not carry "
+                "these and no tax on them moves in this period."
+            )
         return RuleOutcome(
             RuleStatus.WARNING,
-            _outside_the_period(len(outside) - after, after, ctx),
+            summary,
             records_evaluated=len(dated),
             exceptions=[
                 _exception(
@@ -1277,10 +1320,7 @@ def _register_rules(
                 for r in outside
             ],
             amount_affected=sum_money(r.amount_excl_vat for r in outside),
-            # On a listing no line states the tax that moves with its date - none
-            # is charged, or the buyer accounts for it off the line - so a nil
-            # here would be a figure read from an empty pocket.
-            vat_impact=sum_money(r.vat_charged for r in outside) if document == "register" else None,
+            vat_impact=moved,
         )
 
     if population is not None and not population.supplier_charges_tax:

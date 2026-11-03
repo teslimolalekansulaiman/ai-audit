@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from ...domain.accounts import REVENUE_ROLES
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
 from ..registry import LedgerAccountView, LedgerView, RegisterView, RuleContext
@@ -224,6 +225,15 @@ def rec_rev_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if isinstance(ledger, Outcome):
         return ledger
 
+    recorded = sum((money_or_zero(row.amount_excl_vat) for row in sales.rows), ZERO)
+    if ledger.reads_anything(*REVENUE_ROLES):
+        return _revenue_by_role(rule, ctx, ledger, recorded)
+
+    # The word list is the fast path for a chart nobody has classified, and
+    # only that. On a classified one it is wrong in a way no list can fix: a
+    # name saying "sales" is revenue, the output VAT on sales and the cost of
+    # sales alike, and on a real chart this compared the last two with the
+    # register and reported the gap as revenue.
     accounts = [
         account
         for account in ledger.find(*REVENUE_WORDS)
@@ -233,7 +243,6 @@ def rec_rev_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         return _no_account(ledger, "revenue", REVENUE_WORDS)
 
     booked = abs(_movement(accounts))
-    recorded = sum((money_or_zero(row.amount_excl_vat) for row in sales.rows), ZERO)
     return _compare(
         rule,
         ledger_figure=booked,
@@ -241,6 +250,38 @@ def rec_rev_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         label="Revenue",
         accounts=accounts,
         register="the sales register",
+        extra={"basis": "accounts found by name; no revenue account has been classified"},
+    )
+
+
+def _revenue_by_role(rule: SpecRule, ctx: RuleContext, ledger: LedgerView, recorded: Decimal) -> Outcome:
+    """Revenue as the classified chart states it, against everything that should explain it.
+
+    The accounts confirmed as revenue, net of the revenue side of what came
+    back - the register is net of its returns, and the books carry them in
+    accounts of their own. And exports beside the register where the case holds
+    them: the books record them as revenue and a domestic register does not
+    carry them, which is how the comparison of the two on the reconciliation
+    screen reads the same chart.
+    """
+    revenue = ledger.by_role(*REVENUE_ROLES)
+    contra = ledger.revenue_contra()
+    booked = -_movement(revenue + contra)
+    exports = ctx.exports()
+    exported = exports.total_value if exports is not None and exports.total_value else ZERO
+    extra = {"basis": "accounts classified as revenue, net of sales returns and discounts"}
+    if contra:
+        extra["sales returns and discounts"] = str(_movement(contra))
+    if exported:
+        extra["exports"] = str(exported)
+    return _compare(
+        rule,
+        ledger_figure=booked,
+        register_figure=recorded + exported,
+        label="Revenue",
+        accounts=revenue + contra,
+        register="the sales register" + (" and the export declarations" if exported else ""),
+        extra=extra,
     )
 
 

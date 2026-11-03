@@ -24,7 +24,7 @@ from itertools import combinations
 
 from ..domain.accounts import AccountRole
 from ..domain.money import ZERO, expected_vat, quantise, standard_rate_on
-from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
+from ..domain.vat_return import INPUT_VAT_BOXES, OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
 from ..investigation import goods, ownership
 from ..investigation.bank_accounts import normalise as normalise_account
 from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
@@ -42,6 +42,7 @@ from . import import_matching
 from .alignment import Partition, partition, quantity_key
 from .import_regime import ImportRegime, import_regime
 from .overlap import ON_THE_DATE_AND_AMOUNT, ON_THE_INVOICE, Overlap, Overlapping, Sighting, overlap
+from .period import left_out_by_the_return
 from .period import outside as period_outside
 from .populations import Treatment
 from .recon_catalogue import Asks, Blocker
@@ -978,6 +979,25 @@ def books_revenue(ctx: RuleContext) -> Bridge | None:
                 "Trial balance, accounts confirmed as other income",
             )
         )
+    # Revenue is booked gross of what came back and the register is net of it,
+    # as the return is. The comparison against the return below named the
+    # returns and this one did not, so the same chart reported the same returns
+    # as explained there and as revenue the register was missing here: 283,384
+    # unexplained on a case whose returns account carried 292,759 and whose
+    # books, net of it, came to the return's declared sales within three
+    # halalas. Same accounts, same sign, read the same way in both.
+    contra = ledger.revenue_contra()
+    returned = _movement(contra)
+    if contra and returned:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CREDIT_NOTE,
+                f"Sales returns and discounts across {len(contra)} account(s), which the sales "
+                "register is already net of",
+                -returned,
+                "Trial balance, accounts confirmed as sales returns and discounts",
+            )
+        )
     advances = ledger.by_role(AccountRole.ADVANCES_RECEIVED)
     taken = _movement(advances)
     if advances and taken:
@@ -1092,7 +1112,11 @@ def books_revenue_vs_return(ctx: RuleContext) -> Bridge | None:
     # figure is already added back the right way round in the inventory
     # comparison below, which is how one reconciling item came to carry two
     # signs in one pack.
-    contra = ledger.by_role(AccountRole.REVENUE_CONTRA)
+    #
+    # The revenue side of the returns only. Read as the whole contra family it
+    # took in the entry returning the goods to stock at cost as well, and
+    # 2,072.97 stayed unexplained that was that entry and nothing else.
+    contra = ledger.revenue_contra()
     returned = _movement(contra)
     if contra and returned:
         bridge.items.append(
@@ -1613,6 +1637,20 @@ def books_inventory_vs_sales(ctx: RuleContext) -> Bridge | None:
     first real manufacturer's chart it was run against, and 23% of a cost of
     sales is the size of a finding. A chart that holds its stock in one account
     is read whole, because there the distinction is one the file never made.
+
+    And where the chart confirms its cost of sales, that is the second measure
+    of the same release, and the smaller of the two is the bound. A finished
+    goods account also carries stock moving within itself and between the
+    stock accounts - credited out of one warehouse and debited into another -
+    and a trial balance states only the period's totals, so nothing on it can
+    separate that from goods leaving. The cost of sales carries only what the
+    books charge as sold. On a manufacturer's chart the finished goods account
+    was credited 4,199,628.18 against a cost of sales of 1,578,885.57, and
+    drawn on the credits this reported 2,186,006.77 of stock released with no
+    supply behind it: a claim wider than anything tested. Each measure can
+    overstate the release in its own way and neither can understate it, so the
+    comparison is drawn on the smaller and the other is named beside it, where
+    an auditor can see the gap between them without it being called a finding.
     """
     ledger, vat_return = ctx.ledger(), ctx.vat_return()
     if ledger is None or vat_return is None:
@@ -1630,16 +1668,35 @@ def books_inventory_vs_sales(ctx: RuleContext) -> Bridge | None:
         return None
 
     aside = f", {len(raw)} raw materials account(s) left out as movement into production" if raw else ""
+    source = f"Trial balance, {len(inventory)} inventory account(s), credits for the period{aside}"
+    references = _named(inventory)
+
+    costs = ledger.by_role(AccountRole.COST_OF_SALES)
+    charged = _one_side(costs, debit=True)
+    if (
+        charged is not None
+        and charged > ZERO
+        and charged < released
+        and not ctx.tolerance.within_aggregate(released - charged)
+    ):
+        source = (
+            f"Trial balance, {len(costs)} cost of sales account(s), debits for the period - the "
+            f"smaller of two measures of the stock released. The {len(inventory)} inventory "
+            f"account(s) were credited {released:,.2f}{aside}, {quantise(released - charged):,.2f} more "
+            "than the books charge to cost of sales; a trial balance cannot say whether that is "
+            "stock moving within or between the stock accounts or stock released other than by a sale"
+        )
+        references = _named(costs, inventory)
+        released = charged
+
     bridge = Bridge(
         kind=ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
         label="Stock released against supplies declared",
         declared=released,
         reconstructed=declared,
-        declared_source=(
-            f"Trial balance, {len(inventory)} inventory account(s), credits for the period{aside}"
-        ),
+        declared_source=source,
         reconstructed_source="VAT return, total sales",
-        references=_named(inventory),
+        references=references,
     )
 
     contra = ledger.by_role(AccountRole.REVENUE_CONTRA)
@@ -1734,7 +1791,7 @@ def out_of_period_purchases(ctx: RuleContext) -> Bridge | None:
             withheld_as=Blocker.MAPPING,
         )
     outside = [row for row in dated if not (ctx.period_from <= row.invoice_date <= ctx.period_to)]
-    return Bridge(
+    bridge = Bridge(
         kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
         label="Input tax on invoices dated outside the period",
         declared=quantise(sum((row.vat_charged or ZERO for row in outside), ZERO)),
@@ -1745,6 +1802,37 @@ def out_of_period_purchases(ctx: RuleContext) -> Bridge | None:
         ),
         reconstructed_source="Nothing on the return identifies tax claimed late",
     )
+    # This card measures tax *claimed* late, and assumed every line it found
+    # was claimed. Where the return's input tax is the register's less exactly
+    # these lines, none of it was: the comparison of the two explains its
+    # difference by them on this same screen, and this card went on reporting
+    # their whole tax as unexplained beside it. Named as the reason it is
+    # explained, so the figure stays visible and the period check stays the
+    # question of which return they belong to.
+    vat_return = ctx.vat_return()
+    if vat_return is not None and outside:
+        stated = [figure for figure in (vat_return.vat(box) for box in INPUT_VAT_BOXES) if figure is not None]
+        late = sum((row.contributes(row.vat_charged) or ZERO for row in outside), ZERO)
+        if (
+            stated
+            and late
+            and left_out_by_the_return(
+                ctx,
+                declared=sum(stated, ZERO),
+                whole=sum((row.contributes(row.vat_charged) or ZERO for row in purchases.rows), ZERO),
+                outside_the_period=late,
+            )
+        ):
+            bridge.items.append(
+                BridgeItem(
+                    ExplanationCategory.TIMING,
+                    "The return's input tax agrees with the register's lines inside the period, so "
+                    "it does not claim the tax on these",
+                    bridge.declared,
+                    "VAT return, input tax boxes, against the purchase register with and without these lines",
+                )
+            )
+    return bridge
 
 
 @builds(ReconciliationKind.CREDIT_NOTES_VS_SALES)

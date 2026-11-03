@@ -380,6 +380,38 @@ async def _open_criticals(session: AsyncSession, case_id: uuid.UUID) -> list[Spe
     return list(ledger.blocking)
 
 
+def _carried(open_criticals: list[SpecException]) -> Decimal:
+    """What the open Criticals carry, each difference once.
+
+    A comparison of the return with a register is about neither document on
+    its own, and the rulebook asks it more than once: the declared input VAT
+    against the register's, and the recoverable input VAT against the
+    register's recoverable - two rules computing one figure from one pair of
+    documents. Summed, that figure was counted for each rule that found it, and
+    the sign-off message put a total in front of an auditor that the findings
+    behind it did not add up to.
+
+    So a figure is counted once however many rules state it from the same
+    pair of documents, to the halala. A different pair is a different
+    difference even at the same amount - output tax against the sales register
+    and input tax against the purchase register can agree by coincidence - and
+    two findings about one document's lines are each their own: the same
+    amount on two invoices is two invoices.
+    """
+    seen: set[tuple[Decimal, tuple[str, ...]]] = set()
+    total = Decimal("0.00")
+    for found in open_criticals:
+        if found.amount_sar is None:
+            continue
+        if not found.document_kind:
+            key = (found.amount_sar, tuple(sorted(found.required_documents or ())))
+            if key in seen:
+                continue
+            seen.add(key)
+        total += found.amount_sar
+    return total
+
+
 def _critical_gate(
     open_criticals: list[SpecException], *, confirmed: int
 ) -> tuple[list[S.FinalizeBlocker], list[S.FinalizeWarning]]:
@@ -412,10 +444,7 @@ def _critical_gate(
 
     count = len(open_criticals)
     rule_ids = sorted({found.rule_id for found in open_criticals})
-    total = sum(
-        (found.amount_sar for found in open_criticals if found.amount_sar is not None),
-        Decimal("0.00"),
-    )
+    total = _carried(open_criticals)
     amount = f" carrying SAR {total:,.2f}" if total else ""
 
     if not confirmed:

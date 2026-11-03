@@ -97,3 +97,44 @@ def outside(ctx: RuleContext) -> str:
         f"to {end.isoformat()}: they cover {covered}. Either the case period or the documents are "
         "wrong, and nothing can be judged against the period until that is settled."
     )
+
+
+def dated_outside(ctx: RuleContext, rows) -> list:
+    """The lines dated outside the case period, or none where that cannot be said.
+
+    None where the case states no period, and none where no document on the case
+    falls in the period it states - judged against a period the file was never
+    about, every line is "outside" it and the answer is about the case, not the
+    lines (see :func:`outside`).
+    """
+    if ctx.period_from is None or ctx.period_to is None or outside(ctx):
+        return []
+    return [
+        row
+        for row in rows
+        if row.invoice_date is not None and not (ctx.period_from <= row.invoice_date <= ctx.period_to)
+    ]
+
+
+def left_out_by_the_return(ctx: RuleContext, *, declared, whole, outside_the_period) -> bool:
+    """Whether a return's figure is the register's less the lines dated outside the period.
+
+    The one test, asked by every check that sets a register beside a return.
+    A register exported for more than the period carries lines the return for
+    the period never included, and the figures show it: the return disagrees
+    with the register as a whole and agrees, to the aggregate tolerance, with
+    the register less those lines. Both halves are needed. A return that agrees
+    with the whole register carried them, and saying it left them out would
+    explain away the tax on them; one that agrees with neither is a difference
+    these lines do not account for.
+
+    Whether those lines belong on an earlier return, a later one or none is the
+    period check's question, and this does not answer it. What it settles is
+    that the return under audit does not carry them - so no tax on them moves in
+    this period, and a comparison of the two is not a difference.
+    """
+    if declared is None or not outside_the_period:
+        return False
+    if ctx.tolerance.within_aggregate(declared - whole):
+        return False
+    return ctx.tolerance.within_aggregate(declared - (whole - outside_the_period))

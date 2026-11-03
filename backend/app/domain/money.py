@@ -70,6 +70,24 @@ def quantise(value: Decimal) -> Decimal:
     return value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
+#: What rounding one figure to the halala can move a sum by.
+HALF_A_HALALA = Decimal("0.005")
+
+
+def rounding_drift(figures: int) -> Decimal:
+    """How far a sum of halala-rounded figures can stand from the same sum taken
+    unrounded and rounded once: half a halala for each figure, and a halala for
+    the total's own rounding.
+
+    A system that keeps balances to more places than the cells it exports adds
+    up the unrounded ones, so its totals line states that sum rounded once
+    while the lines above state each balance rounded on its own. The two ways
+    of rounding part by up to this much. Arithmetic rather than a tolerance
+    anyone chose: a difference outside it is not rounding.
+    """
+    return HALF_A_HALALA * figures + Decimal("0.01")
+
+
 def total(values) -> Decimal:
     """Exact sum, quantised once at the end rather than at every step."""
     accumulated = sum((v for v in values if v is not None), start=Decimal(0))

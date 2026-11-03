@@ -27,6 +27,7 @@ from decimal import Decimal
 from ...domain.vat_return import INPUT_VAT_BOXES, OUTPUT_VAT_BOXES
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
+from ..period import dated_outside
 from ..registry import RegisterView, ReturnView, RuleContext
 from ..rulebook import SpecRule, implements
 from .support import (
@@ -56,6 +57,7 @@ def vat_math_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
         label="Output VAT",
         source="the sales register",
         extra=_unlabelled_note(sales),
+        outside=_output_vat(dated_outside(ctx, sales.rows)),
     )
 
 
@@ -71,6 +73,7 @@ def vat_math_021(ctx: RuleContext, rule: SpecRule) -> Outcome:
         computed=_sum_recoverable_input_vat(purchases),
         label="Input VAT",
         source="the purchase register",
+        outside=_recoverable(dated_outside(ctx, purchases.rows)),
     )
 
 
@@ -362,6 +365,7 @@ def rec_inp_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         computed=_sum_recoverable_input_vat(purchases),
         label="Recoverable input VAT",
         source="the purchase register",
+        outside=_recoverable(dated_outside(ctx, purchases.rows)),
     )
 
 
@@ -586,6 +590,7 @@ def _rollup(
     matched: int | None = None,
     of: int = 0,
     extra: dict[str, str] | None = None,
+    outside: Decimal = ZERO,
 ) -> Outcome:
     """One declared figure against one computed figure, stated as a direction.
 
@@ -615,6 +620,25 @@ def _rollup(
     difference = declared - computed
     if rule.tolerance.allows(difference, abs(computed)):
         return passed(1, **metrics)
+
+    # ``outside`` is what the register's lines dated outside the period add
+    # to ``computed``. A register exported for more than the period carries
+    # lines the return for the period never included; where the return is the
+    # register less exactly those, it was filed from the period's own lines and
+    # agrees with them. Which period they belong to is the period check's
+    # question, and it stays the one issue - reported here as well, it was the
+    # same lines a Critical twice over and counted into the sign-off total once
+    # for each rule that compared the two.
+    if outside:
+        inside = computed - outside
+        if rule.tolerance.allows(declared - inside, abs(inside)):
+            return passed(
+                1,
+                **metrics,
+                inside_the_period=str(inside),
+                dated_outside_the_period=str(outside),
+                compared_with=f"{source}, its lines dated inside the period",
+            )
 
     direction = "less than" if difference < ZERO else "more than"
     understated = difference < ZERO
@@ -698,12 +722,22 @@ def _sum_recoverable_input_vat(purchases: RegisterView) -> Decimal:
     nothing about contributes in full, because that is what the taxpayer has
     claimed by not saying otherwise.
     """
+    return _recoverable(purchases.rows)
+
+
+def _recoverable(rows) -> Decimal:
+    """The recoverable input VAT on these lines, read as :func:`_sum_recoverable_input_vat` reads it."""
     total = ZERO
-    for row in purchases.rows:
+    for row in rows:
         if row.recoverable_flag is False:
             continue
         total += money_or_zero(row.vat_charged) - money_or_zero(row.non_recoverable_amount)
     return total
+
+
+def _output_vat(rows) -> Decimal:
+    """The output VAT on these lines, read as :func:`_sum_output_vat` reads it."""
+    return sum((money_or_zero(row.vat_charged) for row in rows), ZERO)
 
 
 def _sum_vat_where(register: RegisterView, predicate) -> tuple[Decimal, int]:

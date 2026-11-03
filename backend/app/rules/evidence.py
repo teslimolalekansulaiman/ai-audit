@@ -321,10 +321,22 @@ def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
     if declared is None:
         return not_run("Total sales is not present in the return.")
 
+    # Net of what came back, as the return is. Revenue is booked gross and the
+    # returns sit in their own accounts, so read alone it put a case's sales
+    # returns - 292,759.43, the books' own figure - in front of an auditor as
+    # sales the return had not declared, beside a reconciliation that already
+    # named them. The revenue side of the returns only: the entry putting the
+    # goods back into stock at cost is not revenue's to net.
+    contra = ledger.revenue_contra()
+    returned = _movement(contra) if contra else None
+    returns = returned.total if returned is not None else ZERO
+    revenue = quantise(revenue + returns)
+
     difference = quantise(declared - revenue)
     metrics = {
         "declared_sales": str(declared),
         "trial_balance_revenue": str(revenue),
+        "sales_returns_and_discounts": str(quantise(-returns)),
         "difference": str(difference),
         "tolerance": str(ctx.tolerance.aggregate),
         # Which columns the figure came from. A trial balance stating only
@@ -338,7 +350,8 @@ def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
         return passed("Declared sales agree with trial balance revenue.", evaluated=1, **metrics)
     return RuleOutcome(
         RuleStatus.EXCEPTION,
-        f"Declared sales differ from trial balance revenue by SAR {abs(difference):,}.",
+        f"Declared sales differ from trial balance revenue, net of sales returns and discounts, "
+        f"by SAR {abs(difference):,}.",
         records_evaluated=1,
         exceptions=[ExceptionRecord("Revenue", metrics, amount=difference)],
         amount_affected=difference,

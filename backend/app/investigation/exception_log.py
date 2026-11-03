@@ -141,10 +141,11 @@ async def rebuild(
             found.domain = rule.domain
             found.description = failure.description
             found.amount_sar = failure.amount_sar
-            found.severity = rule.severity
+            # The finding's own where its rule re-cast it (working rule 5).
+            found.severity = failure.severity or rule.severity
             found.required_documents = sorted(k.value for k in rule.required_documents)
             found.document_kind = document_of(rule, failure)
-            found.remediation = rule.remediation
+            found.remediation = failure.remediation or rule.remediation
             found.detail = dict(failure.detail)
             found.row_id = failure.row_id if isinstance(failure.row_id, uuid.UUID) else None
             found.still_present = True

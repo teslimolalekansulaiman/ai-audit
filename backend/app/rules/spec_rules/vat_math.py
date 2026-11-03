@@ -24,7 +24,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from ...domain.money import quantise
-from ...investigation.enums import DatasetKind
+from ...investigation.enums import DatasetKind, Severity
 from ...investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from ..engine import Failure, Outcome, failures, not_run
 from ..registry import RegisterView, RuleContext
@@ -199,7 +199,7 @@ def _filed_as_exempt(ctx: RuleContext) -> set[int]:
     return filed
 
 
-@implements("VAT-MATH-011", fault="Recoverable VAT on a blocked purchase")
+@implements("VAT-MATH-011", fault="Recoverable VAT on a purchase the regulations may block")
 def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No recoverable VAT on a blocked or exempt-supply purchase.
 
@@ -279,26 +279,52 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
         if rule.tolerance.allows(claimed):
             continue
 
-        reason = "a blocked expense" if blocked else "an exempt supply"
-        description = (
-            (
+        # Exempt is a fact the file states - the line's treatment, or the
+        # taxpayer's own exempt listing - and a claim against it is a figure
+        # proved wrong: the Critical this rule is for. Blocked is not. What a
+        # reading answers is the question "worth looking at" asks, whether the
+        # restriction may reach what the line describes; whether it does turns
+        # on what the purchase was for and on the exceptions to it, which no
+        # description settles. Logged as the Critical it never was, it put
+        # employee medical cover in front of an auditor as tax to reverse,
+        # beside a reading that said only that it was worth a look. So that half
+        # is re-cast one grade down, as a finding resting on a reading is held
+        # (working rule 5): logged, priced, and a question rather than a wall.
+        recast = blocked and not exempt
+        if listed and not is_exempt(row.supply_category):
+            description = (
                 f"Purchase {row.reference} is on the taxpayer's exempt purchases listing as well, "
                 f"which files it as exempt, yet the register line claims {sar(claimed)} of its VAT "
                 "as recoverable. Either the listing holds a purchase it should not, or the VAT "
                 "should not have been claimed."
             )
-            if listed and not blocked and not is_exempt(row.supply_category)
-            else (
+        elif recast:
+            description = (
                 f"Purchase {row.reference} is described as "
-                f"'{row.description or row.supply_category}', which reads as {reason}. The "
+                f"'{row.description or row.supply_category}', which {basis} marks as a purchase "
+                f"whose input VAT the regulations may restrict, and the line claims {sar(claimed)} "
+                "of it as recoverable. Whether the restriction reaches it turns on what the "
+                "purchase was for and on any exception that applies, which the description does "
+                "not settle: a question to put to the taxpayer rather than a claim to reverse."
+            )
+        else:
+            description = (
+                f"Purchase {row.reference} is described as "
+                f"'{row.description or row.supply_category}', which reads as an exempt supply. The "
                 f"regulations block input VAT on these, but the line claims {sar(claimed)} "
                 "as recoverable. Either the description does not match what was bought, or "
                 "the VAT should not have been claimed."
             )
-        )
         found.append(
             Failure(
                 description=description,
+                severity=Severity.HIGH if recast else None,
+                remediation=(
+                    "Establish what the purchase was for and whether the restriction reaches it, "
+                    "and reverse the claim only for what it does."
+                    if recast
+                    else ""
+                ),
                 evidence_ref=row.reference,
                 amount_sar=abs(claimed),
                 detail=described(
@@ -314,10 +340,10 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                             "read from",
                             (
                                 "the exempt purchases listing, which carries the same purchase"
-                                if listed and not blocked and not is_exempt(row.supply_category)
+                                if listed and not is_exempt(row.supply_category)
                                 else "the stated treatment"
                             )
-                            if exempt and not blocked
+                            if exempt
                             else basis,
                         ),
                     ]

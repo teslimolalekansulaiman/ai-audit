@@ -432,13 +432,31 @@ class LedgerView:
         a distinction, and more to the point it does not silently start reading
         nothing the first time an auditor confirms the finer role.
         """
-        wanted = family(*roles)
+        return self._taken(family(*roles))
+
+    def _taken(self, wanted: frozenset[AccountRole] | set[AccountRole]) -> list[LedgerAccountView]:
+        """The accounts holding one of these roles exactly, recorded as read."""
         found = [account for account in self.accounts if account.role in wanted]
         if self.unsettled is not None:
             for account in found:
                 if not account.settled:
                     self.unsettled.took_role(account.reference)
         return found
+
+    def revenue_contra(self) -> list[LedgerAccountView]:
+        """What reduces revenue on the revenue side: returns, rebates, discounts allowed.
+
+        The contra family less its stock-side kind. Goods that came back reach
+        the books twice - at the price they were sold at, against revenue, and
+        at cost, back into stock - and only the first is revenue's to net. Read
+        as one family, the cost entry was subtracted from revenue too: on a
+        real chart the books stood 292,759.46 above the return, the returns
+        account carried 292,759.43 of it, and the stock-side entry of 2,043.90
+        left a residual nothing on the file explained. Every comparison of
+        revenue with what was declared reads this, so they cannot disagree
+        about which accounts came back.
+        """
+        return self._taken(family(AccountRole.REVENUE_CONTRA) - family(AccountRole.SALES_RETURNS_INVENTORY))
 
     @property
     def awaiting_a_role(self) -> list[LedgerAccountView]:

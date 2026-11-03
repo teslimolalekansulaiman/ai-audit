@@ -618,6 +618,14 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         title="The return shows a credit for the period rather than an amount payable",
         base_severity=Severity.MEDIUM,
         contributing_rules=("AN-REF-001",),
+        # The credit is the position the taxpayer declared, not tax anything
+        # found wrong, so it is this issue's amount and never its VAT impact.
+        # Carried as VAT it was the largest figure on every refund case, added
+        # into the VAT under review beside the very input tax it is made of -
+        # a case whose refund was its one car purchase counted that car's tax
+        # twice - and the total measured how big the claim was rather than how
+        # much of it was in question.
+        vat_impact_calculable=False,
         observation="Net VAT due on the return is negative, so the period ends in a credit rather "
         "than tax to pay.",
         why_flagged="The net VAT declared for the period was read from the return. Where that credit "

@@ -94,6 +94,17 @@ class Failure:
     #: return and a register is not *about* either of them on its own, and
     #: picking one would file it under a document it only half concerns.
     document: str = ""
+    #: The severity this finding is logged at, where the rule re-casts it below
+    #: its own (working rule 5). The spec says what a rule checks and how
+    #: serious a breach of it is; it does not get to say what a finding is.
+    #: Where what the rule found is an observation - a reading that a provision
+    #: may reach a line, not a figure proved wrong - the finding is logged as
+    #: one, and only the rule knows which of its findings those are. None takes
+    #: the rule's.
+    severity: Severity | None = None
+    #: What to do about it, where a re-cast finding needs a different next step
+    #: from the rule's. Empty takes the rule's.
+    remediation: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -316,13 +327,13 @@ class Run:
                         rule_id=rule.id,
                         description=failure.description,
                         amount_sar=failure.amount_sar,
-                        severity=rule.severity,
+                        severity=failure.severity or rule.severity,
                         required_documents=tuple(sorted(k.value for k in rule.required_documents)),
                         status=ExceptionStatus.OPEN,
                         owner=owner,
                         evidence_ref=failure.evidence_ref,
                         resolved_at=None,
-                        remediation=rule.remediation,
+                        remediation=failure.remediation or rule.remediation,
                         document=document_of(rule, failure),
                     )
                 )

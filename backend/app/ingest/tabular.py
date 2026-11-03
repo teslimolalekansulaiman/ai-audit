@@ -25,7 +25,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ..domain.documents import DocumentKind
-from ..domain.money import money, quantise
+from ..domain.money import money, quantise, rounding_drift
 from .canonical import CanonicalField, FieldType, mappable_fields
 from .mapper import (
     HEADER_FLOOR,
@@ -386,6 +386,13 @@ def _totals_row(rows: list[TableRow], schema: dict[str, CanonicalField]) -> Tabl
     column totals and no word this engine knows, and read as an account it
     doubles the whole population. What it cannot hide is the arithmetic, so that
     is what is tested. Nothing here reads a word.
+
+    To the drift rounding allows, and no further. That footer stated its closing
+    debits as 39,960,702.794920154 - its system's sum of balances held to more
+    places than the cells show - over 119 lines that, each rounded to the
+    halala, add up to 39,960,702.80. Held to exact agreement, two of its six
+    columns were a halala out, the line was read as a 120th account, and every
+    total the trial balance checks quoted was twice the file's own.
     """
     if len(rows) < _MIN_ROWS_FOR_A_TOTAL:
         return None
@@ -397,12 +404,13 @@ def _totals_row(rows: list[TableRow], schema: dict[str, CanonicalField]) -> Tabl
         stated = last.get(column)
         if not isinstance(stated, Decimal):
             continue
-        total = sum((v for row in above if isinstance(v := row.get(column), Decimal)), Decimal(0))
+        summed = [v for row in above if isinstance(v := row.get(column), Decimal)]
+        total = sum(summed, Decimal(0))
         # A column of zeros sums to zero and the last line reads zero too. That
         # agrees with everything and evidences nothing.
         if total == 0:
             continue
-        if quantise(stated) != quantise(total):
+        if abs(quantise(stated) - quantise(total)) > rounding_drift(len(summed)):
             return None
         agreed += 1
     return last if agreed >= _MIN_COLUMNS_FOR_A_TOTAL else None

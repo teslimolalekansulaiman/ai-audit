@@ -126,6 +126,10 @@ def refund_position(ctx: RuleContext) -> RuleOutcome:
         f"The period is a net refund of SAR {abs(net):,}.",
         records_evaluated=1,
         exceptions=[ExceptionRecord("Net VAT due", {"net_vat": str(net), "position": "REFUND"}, amount=net)],
+        # The credit claimed, as the amount the review is about. Its VAT is the
+        # return's own net figure, kept for the screen that states it, and the
+        # issue this raises reports no VAT impact of its own.
+        amount_affected=abs(net),
         vat_impact=net,
         metrics={"net_vat": str(net), "position": "REFUND"},
     )

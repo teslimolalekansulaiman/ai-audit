@@ -17,6 +17,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from ...domain.documents import DocumentKind
+from ...domain.money import rounding_drift
 from ...ingest.canonical import schema_for
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
@@ -317,7 +318,12 @@ def data_024(ctx: RuleContext, rule: SpecRule) -> Outcome:
             Decimal("0.00"),
         )
         difference = claimed - actual
-        if rule.tolerance.allows(difference):
+        # The totals line is the sheet's own sum, and a system holding balances
+        # to more places than its cells adds up the unrounded ones - so its
+        # total and the rounded cells part by up to half a halala a line without
+        # a row being missing. A difference inside that is two roundings of one
+        # sum; the file left nothing out.
+        if rule.tolerance.allows(difference) or abs(difference) <= rounding_drift(len(ledger.accounts)):
             continue
         found.append(
             Failure(
