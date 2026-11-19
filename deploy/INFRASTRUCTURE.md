@@ -53,9 +53,26 @@ and already signed in.
 Each step checks before it creates, so re-running any of them is safe and is
 the normal way to finish a run that stopped half way.
 
-Expect tens of minutes for the first deploy — the sidecar image is fetching
-model weights, which are baked into a layer rather than pulled at container
-start, so that a scale-from-zero does not re-download gigabytes.
+### How long it takes
+
+| | |
+|---|---|
+| `bootstrap.sh` | a few minutes, almost all of it the Cloud SQL instance |
+| `new-environment.sh` | seconds |
+| `deploy.sh` | **about 15 minutes** |
+
+The deploy is dominated by one thing: the build pulls the Ollama base image and
+then `ollama pull`s each model in `SIDECAR_MODELS`, baking the weights into a
+layer. That is deliberate — the service scales to zero, and a model pulled at
+container start would be re-downloaded on every scale-from-zero, on a
+deployment whose point is not paying for idle.
+
+**It does this on every deploy, not only the first.** The build worker is fresh
+each time and holds no layer cache, so the weights are fetched again even when
+the resulting image is identical. The push is then cheap, because the layers
+already exist in the registry — but the pull is not, and it is most of the wall
+clock. A build that checked whether the tag already existed could skip it; none
+does today.
 
 ## The one manual step
 
@@ -87,6 +104,42 @@ gcloud sql users     delete audit_uat --instance=eaudit-db
 
 The network, the Cloud SQL instance, the service accounts and Artifact Registry
 are left alone, because anything else in the project may be using them.
+
+### What is this environment's, and what is shared
+
+Worth reading before running the deletions in a project that holds more than
+one environment:
+
+| | This environment's | Shared |
+|---|---|---|
+| Cloud Run service | `eaudit-uat` | |
+| Jobs | `eaudit-uat-migrate`, `eaudit-uat-seed` | |
+| Secret | `eaudit-uat-database-url` | |
+| Database and user | `audit_uat` | the Cloud SQL **instance** holding it |
+| Application image | `eaudit/eaudit-uat:<sha>` | the Artifact Registry repository |
+| Sidecar image | `eaudit-ollama:<model list>` | the repository, and the tag itself |
+| Network, subnet, peering range | | all shared |
+| Runtime and build service accounts | | shared |
+
+The sidecar image is the one to think about. Its name is fixed and its **tag is
+the model list** — `bge-m3 gemma3:4b` becomes `bge-m3-gemma3-4b` — so two
+environments asking for the same models share one image deliberately, and two
+asking for different models cannot collide. Which means deleting it is safe
+only while nothing else is on those same models.
+
+The images are not removed by the deletions above. They cost only storage, but
+the sidecar's is gigabytes:
+
+```bash
+gcloud artifacts docker images delete \
+  "$REGION-docker.pkg.dev/$PROJECT/eaudit/eaudit-uat" --delete-tags
+gcloud artifacts docker images delete \
+  "$REGION-docker.pkg.dev/$PROJECT/eaudit/eaudit-ollama:bge-m3-gemma3-4b"
+```
+
+**The sharpest edge here is a typo.** `gcloud sql databases delete audit_uat`
+with the suffix dropped deletes `audit`, which is a different environment's
+database and is not recoverable. Paste these rather than typing them.
 
 **`deploy/teardown.sh` is a different thing and is not this.** It removes the
 whole deployment — every service it knows of, the Cloud SQL *instance* with
