@@ -23,7 +23,8 @@ ROOT="$(cd "${HERE}/.." && pwd)"
 
 ENVIRONMENT="${1:-}"
 if [ -z "${ENVIRONMENT}" ]; then
-  echo "Usage: deploy/deploy.sh <uat> [--branch X] [--member M] [--no-iap] [--yes]" >&2
+  echo "Usage: deploy/deploy.sh <uat> [--branch X] [--member domain:example.com]" >&2
+  echo "                             [--no-iap] [--yes]" >&2
   exit 2
 fi
 shift
@@ -107,25 +108,15 @@ if [ -n "${LLM_SECRET}" ] && ! gcloud secrets describe "${LLM_SECRET}" >/dev/nul
   exit 1
 fi
 
-# Who may reach it. Taken from whoever may reach stable today rather than
-# written into the repository, so a company's domain is not a line of code and
-# a new environment cannot accidentally be opened wider than the old one.
-if [ -z "${MEMBER}" ]; then
-  MEMBER="$(gcloud run services get-iam-policy eaudit-app --region "${REGION}" \
-    --format=json 2>/dev/null | python3 -c '
-import json, sys
-try:
-    policy = json.load(sys.stdin)
-except Exception:
-    sys.exit()
-for binding in policy.get("bindings", []):
-    if binding.get("role") == "roles/run.invoker":
-        for member in binding.get("members", []):
-            if member.startswith(("domain:", "group:")):
-                print(member)
-                sys.exit()
-' || true)"
-fi
+# Who may reach it is given, not inferred. It used to be copied from whichever
+# service was already deployed, so that a company's domain was not a line of
+# code and a new environment could not open wider than the old one. In a
+# project that holds only this deployment there is nothing to copy from: the
+# lookup found no service, returned nothing, and the deploy granted access to
+# nobody - leaving a URL that answers 403 to everyone, for a reason printed
+# several hundred lines earlier.
+#
+# So it is --member or nothing, and nothing says so plainly below.
 
 # A service that does not exist yet has no IAP annotation to preserve, so the
 # first deploy of an environment has to turn it on rather than carry it
@@ -160,7 +151,10 @@ cat <<SUMMARY
   generation    ${GENERATION_MODEL} ${WHERE}
   embeddings    ${EMBEDDING_MODEL} ${EMB_WHERE}
   instance      ${APP_CPU} CPU / ${APP_MEMORY}${SIDECAR_NOTE}
-  reachable by  ${MEMBER:-nobody new - leaving the IAM policy alone}
+  reachable by  ${MEMBER:-no one. Pass --member domain:example.com (or
+                group:team@example.com) to grant access during this deploy,
+                or reach it afterwards with: gcloud run services proxy
+                ${SERVICE} --region ${REGION}}
   sign-in       $([ "${WANT_IAP}" = "true" ] && echo "IAP (${IAP_SETTING})" || echo "not touched")
 
 SUMMARY

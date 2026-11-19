@@ -43,8 +43,19 @@ export REGION=<region>                    # only if not the default
 
 deploy/bootstrap.sh                       # once per project
 deploy/new-environment.sh uat             # once per environment
-deploy/deploy.sh uat                      # every time
+deploy/deploy.sh uat --member domain:example.com    # every time
 ```
+
+`--member` says who may reach the service, and granting it here is what makes
+the URL the deploy prints usable straight away. It takes a GCP principal:
+`domain:example.com` for everyone in an organisation, `group:team@example.com`
+for a Google Group, `user:someone@example.com` for one person. A group is the
+tighter choice where only part of an organisation should see taxpayer data.
+
+Leave it out and the deploy still succeeds, but IAP is on and nobody is
+granted, so the URL answers 403 to everyone. Reach it then with
+`gcloud run services proxy eaudit-uat --region "$REGION"`, or grant access
+afterwards with the commands below.
 
 Run them from the root of a checkout of this branch, on any machine with
 `gcloud` authenticated. Cloud Shell is the simplest: `gcloud` is already there
@@ -74,9 +85,9 @@ already exist in the registry — but the pull is not, and it is most of the wal
 clock. A build that checked whether the tag already existed could skip it; none
 does today.
 
-## The one manual step
+## Granting access afterwards
 
-Grant your domain access to the service:
+Only needed if the deploy was run without `--member`:
 
 ```bash
 for role in iap.httpsResourceAccessor run.invoker; do
@@ -87,6 +98,9 @@ done
 
 Until that is granted, `gcloud run services proxy` reaches the service one
 viewer at a time.
+
+With `--member` on the deploy, there is no manual step: every resource in this
+document is created by one of the three scripts.
 
 ## Removing it again
 
