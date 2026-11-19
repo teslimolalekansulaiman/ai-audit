@@ -71,6 +71,28 @@ done
 Until that is granted, `gcloud run services proxy` reaches the service one
 viewer at a time.
 
+## Removing it again
+
+Everything this branch deploys is named for its environment, so it comes out by
+name and nothing shared goes with it:
+
+```bash
+gcloud run services delete eaudit-uat         --region "$REGION"
+gcloud run jobs     delete eaudit-uat-migrate --region "$REGION"
+gcloud run jobs     delete eaudit-uat-seed    --region "$REGION"
+gcloud secrets      delete eaudit-uat-database-url
+gcloud sql databases delete audit_uat --instance=eaudit-db
+gcloud sql users     delete audit_uat --instance=eaudit-db
+```
+
+The network, the Cloud SQL instance, the service accounts and Artifact Registry
+are left alone, because anything else in the project may be using them.
+
+**`deploy/teardown.sh` is a different thing and is not this.** It removes the
+whole deployment — every service it knows of, the Cloud SQL *instance* with
+every database on it, both service accounts, the network. Use it to empty a
+project, never to undo one environment.
+
 ## Configuration is a file, not a console
 
 Environment variables are never set on the service by hand. They live in

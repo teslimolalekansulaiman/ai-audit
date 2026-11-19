@@ -13,6 +13,10 @@ case "${ENVIRONMENT}" in
     # The only environment this copy of the repository declares, and the one
     # the deployment is accepted against.
     #
+    # Every resource is named for it rather than carrying a name from an
+    # earlier arrangement, so a deployment of this branch collides with
+    # nothing already in the project and can be removed again by name.
+    #
     # Everything it needs is served from inside the project: generation and
     # embeddings both come from the sidecar, so there is no gateway, no model
     # credential, and nothing a case contains leaves the deployment.
@@ -21,12 +25,12 @@ case "${ENVIRONMENT}" in
     # --branch. Deploying from anywhere else is then a deliberate act and
     # reads like one.
     BRANCH=uat
-    SERVICE=eaudit-app
-    DB_NAME=audit
-    DB_USER=audit
-    DB_SECRET=eaudit-database-url
-    MIGRATE_JOB=eaudit-migrate
-    SEED_JOB=eaudit-seed
+    SERVICE=eaudit-uat
+    DB_NAME=audit_uat
+    DB_USER=audit_uat
+    DB_SECRET=eaudit-uat-database-url
+    MIGRATE_JOB=eaudit-uat-migrate
+    SEED_JOB=eaudit-uat-seed
     MAX_INSTANCES=3
     # The sidecar, which speaks the OpenAI protocol - named rather than left
     # to a default, because a target nobody chose is a target nobody checked.
