@@ -104,6 +104,28 @@ step "Subnet ${SUBNET}"
 if have gcloud compute networks subnets describe "${SUBNET}" \
      --region="${REGION}" --project="${PROJECT}"; then
   echo "already exists."
+  # A subnet this script created has private Google access on. One that was
+  # already here was made by somebody else, to suit something else, and may
+  # not - which is the failure worth catching now rather than later: the
+  # service starts, reaches nothing, and reports it as everything being
+  # broken instead of as a routing setting.
+  _pga="$(gcloud compute networks subnets describe "${SUBNET}" \
+            --region="${REGION}" --project="${PROJECT}" \
+            --format='value(privateIpGoogleAccess)' 2>/dev/null || true)"
+  if [ "${_pga}" != "True" ]; then
+    echo >&2
+    echo "Stopping: ${SUBNET} does not have private Google access on, and the" >&2
+    echo "service routes all egress through this VPC - so it would reach none" >&2
+    echo "of Google's own APIs. Turn it on, then run this again:" >&2
+    echo >&2
+    echo "  gcloud compute networks subnets update ${SUBNET} \\" >&2
+    echo "    --region=${REGION} --enable-private-ip-google-access" >&2
+    echo >&2
+    echo "It is an existing subnet, so this changes something you did not" >&2
+    echo "create. Check nothing else on it depends on that being off." >&2
+    exit 1
+  fi
+  echo "private Google access: on."
 else
   gcloud compute networks subnets create "${SUBNET}" \
     --network="${NETWORK}" --region="${REGION}" --range="${SUBNET_RANGE}" \
@@ -126,19 +148,32 @@ else
 fi
 
 step "PSA peering on ${NETWORK}"
-if gcloud services vpc-peerings list --network="${NETWORK}" \
-     --project="${PROJECT}" --format='value(reservedPeeringRanges)' 2>/dev/null \
-     | grep -q "${PSA_RANGE}"; then
+# What this network already lends to service networking. In a project made for
+# this deployment that is nothing; in one that was already here it may be the
+# ranges of a Cloud SQL instance, a Memorystore or a private service somebody
+# else depends on.
+#
+# That distinction is the whole of this step. `update --ranges` SETS the list
+# rather than adding to it, so passing our range alone would take theirs away
+# and cut off whatever was using them. So the existing ranges are read and ours
+# is appended to them.
+_peered="$(gcloud services vpc-peerings list --network="${NETWORK}" \
+             --service=servicenetworking.googleapis.com --project="${PROJECT}" \
+             --format='value[delimiter=","](reservedPeeringRanges)' 2>/dev/null || true)"
+
+if printf '%s' "${_peered}" | tr ',' '\n' | grep -qx "${PSA_RANGE}"; then
   echo "already peered."
-else
-  # `connect` is the first-time call and fails if a peering is already there
-  # with other ranges; `update` is the one that adds to an existing peering.
+elif [ -z "${_peered}" ]; then
+  echo "no peering yet; creating one."
   gcloud services vpc-peerings connect \
     --service=servicenetworking.googleapis.com \
-    --ranges="${PSA_RANGE}" --network="${NETWORK}" --project="${PROJECT}" \
-  || gcloud services vpc-peerings update \
-    --service=servicenetworking.googleapis.com \
     --ranges="${PSA_RANGE}" --network="${NETWORK}" --project="${PROJECT}"
+else
+  echo "peering exists, holding: ${_peered}"
+  echo "adding ${PSA_RANGE} to it, keeping the rest."
+  gcloud services vpc-peerings update \
+    --service=servicenetworking.googleapis.com \
+    --ranges="${_peered},${PSA_RANGE}" --network="${NETWORK}" --project="${PROJECT}"
 fi
 
 # --- Cloud SQL --------------------------------------------------------------
