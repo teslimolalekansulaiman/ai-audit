@@ -230,9 +230,9 @@ created here.
 
 Next, per environment:
 
-  deploy/new-environment.sh <stable|dev>   the database, its user and the
+  deploy/new-environment.sh <uat>   the database, its user and the
                                            connection-string secret
-  deploy/deploy.sh <stable|dev>            the image repository, both images,
+  deploy/deploy.sh <uat>            the image repository, both images,
                                            the migration, and the service
 
 Then, to put the service behind IAP, the build in deploy/cloudbuild.iap.yaml.

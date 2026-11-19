@@ -91,51 +91,40 @@ why every role below resolves to the same model today.
 
 From `deploy/environments.sh`, resolved through `resolve_model()`:
 
-| | **dev** |
+| | **uat** |
 |---|---|
-| Branch / service | `dev` → `eaudit-dev` |
-| Gateway | `https://pulse.deloitte.com` |
-| `AUDIT_REASONING_MODEL` | `gpt-5` |
-| `DOCUMENT_ANALYSIS_MODEL` | `claude-sonnet-4-6` |
-| `RAG_GENERATION_MODEL` | `gpt-5` |
-| `REPORT_GENERATION_MODEL` | `gpt-5` |
-| `CLASSIFICATION_MODEL` | `claude-sonnet-4-6` |
-| `SAMPLE_DRAFTING_MODEL` | `claude-sonnet-4-6` |
-| `CASE_CHAT_MODEL` | `claude-sonnet-4-6` |
-| `EMBEDDING_MODEL` | `gemini-embedding-2` @ 3072 |
-| Max output tokens | `8000` |
+| Branch / service | `uat` → `eaudit-app` |
+| Served from | the Ollama sidecar, on localhost |
+| Generation | `gemma3:4b` |
+| Embeddings | `bge-m3` @ 64 per request, one request at a time |
+| Declared capabilities | `json_output`, `document_understanding`, `temperature`, `tool_calling` |
+| Max output tokens | unset |
 | Fallback model | none |
 
-**Four of the seven generation roles now name their own model.** Reading,
-classification, sample drafting and the case chat are on `claude-sonnet-4-6`;
-audit reasoning, retrieved-law answering and report drafting stay on the
-platform model. That was not a decision until recently: the per-role variables
-were read by the settings and never reached the service, so naming a model for
-a role computed a value and discarded it. They are wired now, and splitting a
-role is one line in `environments.sh` - no agent knows.
+**No gateway and no model credential.** Generation and embeddings are both
+served from a container in the same Cloud Run instance, so nothing a case
+contains is sent anywhere. That is the property this environment exists to
+hold, and it is also why generation is slow: inference is on the CPU of a
+shared instance.
 
-The split follows what is checked rather than what is cheap. Classification
-returns labels and every figure after it is summed in Python from the rows it
-named; the chat's answer is guarded four ways before an auditor sees it;
-sample drafting touches no taxpayer. Reading is the one taken on latency
-alone, and its instruments are `business_divergence`, which still reasons and
-cross-checks the profile, and the sweep's own unclassified proportion.
+**Every generation role falls through to the one model.** The per-role
+variables — reading, classification, sample drafting, the case chat, audit
+reasoning, retrieved-law answering and report drafting — are all blank, so
+there is one model and one answer to "which model ran this". Splitting a role
+is one line in `environments.sh`, and no agent knows.
 
-Two things worth knowing about the numbers above:
+Two things worth knowing before changing any of it:
 
-- **`MAX_OUTPUT_TOKENS` bounds thinking as well as answering**, and the
-  thinking is spent first. Lowering it does not shorten answers, it removes
-  them: the call returns HTTP 200, `finish_reason: "length"` and an empty
-  string, which the platform reads as a model that would not answer. The floor
-  has been met twice - at 400, and at 3000 where 41 calls returned nothing at
-  all, 26% of them hypotheses. It is 8000 for that reason, and the right lever
-  for latency is to direct the thinking (`REASONING_EFFORT`) rather than to pay
-  for less room to do it in.
+- **`CAPABILITIES` is a declaration, not a probe.** It is what the operator
+  asserts the model can do, and an agent that needs something undeclared fails
+  by name rather than grinding against a model that cannot serve it. Declare
+  something this model lacks and the failure moves from honest to confusing.
 - **Embeddings are bound to the model that produced them.** A corpus embedded
-  under one model is not readable by another - the vectors do not convert, they
+  under one model is not readable by another — the vectors do not convert, they
   stop matching. Changing the embedding model means re-ingesting the corpus.
 
 ---
+
 
 ## 4. The agent catalogue
 
