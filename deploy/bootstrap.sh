@@ -53,7 +53,7 @@ cat <<EOF
 Bootstrapping project ${PROJECT} in ${REGION}.
 
   APIs            run, sqladmin, artifactregistry, cloudbuild,
-                  secretmanager, compute, servicenetworking
+                  secretmanager, compute, servicenetworking, iam
   Network         ${NETWORK} (custom mode)
   Subnet          ${SUBNET}  ${SUBNET_RANGE}  private Google access on
   PSA range       ${PSA_RANGE}  ${PSA_ADDRESS}/${PSA_PREFIX}
@@ -83,7 +83,38 @@ step "Enabling APIs"
 gcloud services enable run.googleapis.com sqladmin.googleapis.com \
   artifactregistry.googleapis.com cloudbuild.googleapis.com \
   secretmanager.googleapis.com compute.googleapis.com \
-  servicenetworking.googleapis.com --project="${PROJECT}"
+  servicenetworking.googleapis.com iam.googleapis.com --project="${PROJECT}"
+
+# --- Identities -------------------------------------------------------------
+# Before the network and the database, because this is the step that must not
+# be the one that gets cut off. Everything below it takes minutes - the Cloud
+# SQL instance alone is most of this script's wall clock - and a shell that
+# dies in the middle of that used to leave a project holding every resource
+# and none of the grants. Which looks finished, and fails eight minutes into
+# the next build, naming a permission rather than a truncated run.
+#
+# It depends on nothing above it but the APIs, so it costs nothing to move.
+#
+# What the service runs as. Skip this and Cloud Run uses the default compute
+# account, which carries project Editor: a flaw in the container would be a flaw
+# in the project. This one opens the database and reads one secret.
+#
+# The name is not free: deploy/environments.sh looks for exactly this address,
+# and where it cannot find it the deploy warns and continues as project Editor.
+step "Runtime account ${RUN_SA}"
+if have gcloud iam service-accounts describe "${RUN_SA}" --project="${PROJECT}"; then
+  echo "already exists."
+else
+  gcloud iam service-accounts create eaudit-run \
+    --display-name="e-Audit runtime" --project="${PROJECT}"
+fi
+
+for role in cloudsql.client secretmanager.secretAccessor; do
+  gcloud projects add-iam-policy-binding "${PROJECT}" \
+    --member="serviceAccount:${RUN_SA}" --role="roles/${role}" \
+    --condition=None --format=none --quiet
+  echo "  roles/${role}"
+done
 
 # --- Network ----------------------------------------------------------------
 # Cloud Run needs a subnet to attach to, and many organisations disable default
@@ -197,28 +228,7 @@ else
     --network="${NETWORK}" --no-assign-ip --project="${PROJECT}"
 fi
 
-# --- Identities -------------------------------------------------------------
-# What the service runs as. Skip this and Cloud Run uses the default compute
-# account, which carries project Editor: a flaw in the container would be a flaw
-# in the project. This one opens the database and reads one secret.
-#
-# The name is not free: deploy/environments.sh looks for exactly this address,
-# and where it cannot find it the deploy warns and continues as project Editor.
-step "Runtime account ${RUN_SA}"
-if have gcloud iam service-accounts describe "${RUN_SA}" --project="${PROJECT}"; then
-  echo "already exists."
-else
-  gcloud iam service-accounts create eaudit-run \
-    --display-name="e-Audit runtime" --project="${PROJECT}"
-fi
-
-for role in cloudsql.client secretmanager.secretAccessor; do
-  gcloud projects add-iam-policy-binding "${PROJECT}" \
-    --member="serviceAccount:${RUN_SA}" --role="roles/${role}" \
-    --condition=None --format=none --quiet
-  echo "  roles/${role}"
-done
-
+# --- Build account ----------------------------------------------------------
 # Which account the build runs as depends on the project's age: Google no
 # longer creates PROJECT_NUMBER@cloudbuild for newer projects, and granting to
 # the legacy address instead lands the roles on a principal that does not
@@ -265,10 +275,10 @@ created here.
 
 Next, per environment:
 
-  deploy/new-environment.sh <uat>   the database, its user and the
-                                           connection-string secret
-  deploy/deploy.sh <uat>            the image repository, both images,
-                                           the migration, and the service
+  deploy/new-environment.sh uat    the database, its user and the
+                                   connection-string secret
+  deploy/deploy.sh uat             the image repository, both images, the
+                                   migration, and the service
 
 Then, to put the service behind IAP, the build in deploy/cloudbuild.iap.yaml.
 

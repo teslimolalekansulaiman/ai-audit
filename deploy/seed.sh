@@ -14,7 +14,7 @@ ROOT="$(cd "${HERE}/.." && pwd)"
 
 ENVIRONMENT="${1:-}"
 if [ -z "${ENVIRONMENT}" ]; then
-  echo "Usage: deploy/seed.sh <uat>" >&2
+  echo "Usage: deploy/seed.sh uat" >&2
   exit 2
 fi
 

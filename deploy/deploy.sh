@@ -23,7 +23,7 @@ ROOT="$(cd "${HERE}/.." && pwd)"
 
 ENVIRONMENT="${1:-}"
 if [ -z "${ENVIRONMENT}" ]; then
-  echo "Usage: deploy/deploy.sh <uat> [--branch X] [--member domain:example.com]" >&2
+  echo "Usage: deploy/deploy.sh uat [--branch X] [--member domain:example.com]" >&2
   echo "                             [--no-iap] [--yes]" >&2
   exit 2
 fi

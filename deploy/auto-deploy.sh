@@ -23,7 +23,7 @@ ROOT="$(cd "${HERE}/.." && pwd)"
 
 ENVIRONMENT="${1:-}"
 if [ -z "${ENVIRONMENT}" ]; then
-  echo "Usage: deploy/auto-deploy.sh <uat> [--off] [--status]" >&2
+  echo "Usage: deploy/auto-deploy.sh uat [--off] [--status]" >&2
   exit 2
 fi
 shift

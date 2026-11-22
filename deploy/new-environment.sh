@@ -22,7 +22,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ENVIRONMENT="${1:-}"
 if [ -z "${ENVIRONMENT}" ]; then
-  echo "Usage: deploy/new-environment.sh <uat>" >&2
+  echo "Usage: deploy/new-environment.sh uat" >&2
   exit 2
 fi
 
