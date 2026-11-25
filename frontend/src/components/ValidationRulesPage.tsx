@@ -12,6 +12,7 @@ import type {
 } from '../types'
 import { ChevronIcon } from './Icons'
 import { NewRuleModal } from './NewRuleModal'
+import { HIDDEN_ON_RULES } from './investigation/hidden'
 import { EMPTY_DRAFT, type RuleDraft } from './newRuleDraft'
 import { StateNotice } from './StateNotice'
 
@@ -145,9 +146,11 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
             document it reads.
           </p>
         </div>
-        <button type="button" onClick={() => setWriting(true)} className="btn-primary shrink-0">
-          Create a new rule
-        </button>
+        {!HIDDEN_ON_RULES.createRule ? (
+          <button type="button" onClick={() => setWriting(true)} className="btn-primary shrink-0">
+            Create a new rule
+          </button>
+        ) : null}
       </header>
 
       <p className="mt-5 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm leading-relaxed text-slate-700">

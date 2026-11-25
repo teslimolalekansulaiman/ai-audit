@@ -94,7 +94,10 @@ export const ANALYSIS_SECTIONS = [
   // said which they want - a rewrite that deletes the screen people know, on
   // the strength of a design nobody has worked a case in, is a rewrite that
   // gets reverted.
-  { key: 'optionb', label: 'Option B - Findings' },
+  //
+  // Hidden since, the same way as Overview: it still builds and still renders
+  // if something routes to it, and `hidden: false` puts it back on the chip row.
+  { key: 'optionb', label: 'Option B - Findings', hidden: true },
 ] as const
 
 /** Case context sits beside the investigation, not inside it. */
