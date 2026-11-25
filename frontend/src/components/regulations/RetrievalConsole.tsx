@@ -127,7 +127,7 @@ export function RetrievalConsole() {
               type="button"
               disabled={busy !== null || !form.query.trim()}
               onClick={() => run('search')}
-              className="rounded-lg bg-brand-400 px-4 py-2 text-sm font-medium text-slate-950 disabled:opacity-50"
+              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
               {busy === 'search' ? 'Retrieving…' : 'Retrieve only'}
             </button>

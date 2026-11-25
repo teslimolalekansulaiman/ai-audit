@@ -72,7 +72,7 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
     <div className="mx-auto w-full max-w-[1200px] px-6 py-8 lg:px-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="font-mono text-xs font-semibold text-sky-500">{auditCase.caseNumber}</p>
+          <p className="font-mono text-xs font-semibold text-brand-700">{auditCase.caseNumber}</p>
           <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight text-slate-900">
             {auditCase.taxpayer.name}
           </h1>

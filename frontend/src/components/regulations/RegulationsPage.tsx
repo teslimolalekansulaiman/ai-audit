@@ -112,7 +112,7 @@ export function RegulationsPage() {
                 )
                 .finally(() => setEmbedding(false))
             }}
-            className="rounded-lg bg-brand-400 px-4 py-2 text-sm font-medium text-slate-950 disabled:opacity-50"
+            className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
             {embedding ? 'Embedding…' : 'Embed the corpus under the configured model'}
           </button>
@@ -128,7 +128,7 @@ export function RegulationsPage() {
             aria-current={tab === entry.key ? 'page' : undefined}
             className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition ${
               tab === entry.key
-                ? 'border-brand-400 text-slate-900'
+                ? 'border-brand-600 text-brand-700'
                 : 'border-transparent text-slate-500 hover:text-slate-700'
             }`}
           >

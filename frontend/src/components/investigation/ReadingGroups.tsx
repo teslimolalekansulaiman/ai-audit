@@ -773,7 +773,7 @@ function PileCard({
         child ? 'ml-6' : ''
       } ${
         stacked
-          ? 'mr-2.5 mb-2.5 shadow-[5px_5px_0_-1px_var(--color-sand-paper),5px_5px_0_0_var(--color-sand-rule),10px_10px_0_-1px_var(--color-sand-paper),10px_10px_0_0_var(--color-sand-rule)]'
+          ? 'mr-2.5 mb-2.5 shadow-[5px_5px_0_-1px_#faf6f0,5px_5px_0_0_#e7d9c6,10px_10px_0_-1px_#faf6f0,10px_10px_0_0_#e7d9c6]'
           : ''
       }`}
     >
