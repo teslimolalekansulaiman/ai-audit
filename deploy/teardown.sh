@@ -19,17 +19,93 @@
 
 set -uo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENVIRONMENTS="${HERE}/environments.sh"
+
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
 REGION="${REGION:-me-central2}"
 
-# Both environments, and the names retired along the way: eaudit-frontend and
-# eaudit-backend were the two-service arrangement, eaudit-ollama the model as a
-# service of its own. A teardown that only knows the current names leaves the
-# old ones billing, which is the failure mode this script exists to prevent.
-SERVICES=(eaudit-app eaudit-dev eaudit-frontend eaudit-backend eaudit-ollama)
-JOBS=(eaudit-migrate eaudit-seed eaudit-dev-migrate eaudit-dev-seed)
+# The names retired along the way, listed because nothing else knows them any
+# more: eaudit-frontend and eaudit-backend were the two-service arrangement,
+# eaudit-ollama the model as a service of its own, and eaudit-app and
+# eaudit-dev the environments this branch collapsed into one. A teardown that
+# only knows the current names leaves the old ones billing, which is the
+# failure mode this script exists to prevent.
+RETIRED_SERVICES=(eaudit-app eaudit-dev eaudit-frontend eaudit-backend eaudit-ollama)
+RETIRED_JOBS=(eaudit-migrate eaudit-seed eaudit-dev-migrate eaudit-dev-seed)
+RETIRED_SECRETS=(eaudit-database-url eaudit-dev-database-url)
+
+# And the names in use, read out of environments.sh rather than repeated here.
+#
+# Repeating them is exactly what went wrong: this script still listed
+# eaudit-app and eaudit-dev after the deployment had been collapsed to one
+# environment called uat, so --delete would have taken the database, the
+# network and the registry and left the service, its jobs and its secret
+# running against none of them. Worse than deleting nothing.
+#
+# Sourced rather than parsed, so the file's own case statement decides what a
+# name is. Only as far as `esac`, because the tail of that file asks gcloud for
+# the project and exits where there is none - which would take this script with
+# it. An environment it does not know exits the subshell and not this one.
+_CASE="$(mktemp)"
+trap 'rm -f "${_CASE}"' EXIT
+sed -n '/^case /,/^esac$/p' "${ENVIRONMENTS}" > "${_CASE}"
+
+names_for() {
+  (
+    set -u
+    ENVIRONMENT="$1"
+    # shellcheck source=/dev/null
+    . "${_CASE}"
+    # One per line, and never space-separated. Read as fields, a single empty
+    # value slides every name after it into the wrong slot - a blank SERVICE
+    # put the migration job in the services list and tripped no warning,
+    # because the slot it was checking had something in it.
+    printf '%s\n%s\n%s\n%s\n' "${SERVICE}" "${MIGRATE_JOB}" "${SEED_JOB}" "${DB_SECRET}"
+  ) 2>/dev/null
+}
+
+SERVICES=("${RETIRED_SERVICES[@]}")
+JOBS=("${RETIRED_JOBS[@]}")
+SECRETS=("${RETIRED_SECRETS[@]}")
+RESOLVED=0
+
+while read -r environment; do
+  [ -n "${environment}" ] || continue
+  mapfile -t found < <(names_for "${environment}")
+  # All four or none, and loud about it: a teardown that quietly resolved
+  # three names out of four leaves the fourth resource behind, which is this
+  # script's whole failure mode wearing a clean exit code.
+  if [ "${#found[@]}" -ne 4 ] || [ -z "${found[0]:-}" ] || [ -z "${found[1]:-}" ] \
+     || [ -z "${found[2]:-}" ] || [ -z "${found[3]:-}" ]; then
+    echo "WARNING: ${environment} does not name all four of SERVICE," >&2
+    echo "         MIGRATE_JOB, SEED_JOB and DB_SECRET in environments.sh," >&2
+    echo "         so none of its resources are in the list below." >&2
+    continue
+  fi
+  SERVICES+=("${found[0]}")
+  JOBS+=("${found[1]}" "${found[2]}")
+  SECRETS+=("${found[3]}")
+  RESOLVED=$((RESOLVED + 1))
+done < <(grep -oE '^  [a-z0-9]+\)$' "${ENVIRONMENTS}" | tr -d ' )')
+
+# Nothing resolved means the lists below are the retired names and nothing
+# else - which looks like a clean teardown and is this script's original bug
+# returning. Said out loud rather than inferred from a short list.
+if [ "${RESOLVED}" = "0" ]; then
+  echo "WARNING: no environment was resolved from ${ENVIRONMENTS}." >&2
+  echo "         Only retired names are listed below, so anything this" >&2
+  echo "         deployment currently has will be left behind." >&2
+fi
+
+# Deduplicated and blanks dropped, so a retired name still in use is handled
+# once rather than reported present, deleted, and then reported gone.
+_dedupe() { printf '%s\n' "$@" | awk 'NF && !seen[$0]++'; }
+mapfile -t SERVICES < <(_dedupe "${SERVICES[@]}")
+mapfile -t JOBS < <(_dedupe "${JOBS[@]}")
+mapfile -t SECRETS < <(_dedupe "${SECRETS[@]}")
+
 SQL_INSTANCE=eaudit-db
-SECRETS=(eaudit-database-url eaudit-dev-database-url)
 RUN_SA="eaudit-run@${PROJECT}.iam.gserviceaccount.com"
 DEPLOYER_SA="eaudit-deployer@${PROJECT}.iam.gserviceaccount.com"
 # What GitHub Actions authenticates as. Costs nothing to leave, and leaving it
@@ -139,6 +215,17 @@ for t in eaudit-dev-on-push eaudit-stable-on-push; do
   done
 done
 # The providers go before the pool that holds them.
+#
+# The one name here that is not prefixed for this deployment, and so the one
+# that can belong to something else. A sandbox often holds more than one
+# project's work, and deleting a pool another repository authenticates through
+# breaks its deployments rather than this one's - with nothing in the output to
+# connect the two. Checked by hand or left alone; never assumed.
+say ""
+say "  ${WIF_POOL} is a shared name. If anything else in ${PROJECT} deploys"
+say "  through a pool called ${WIF_POOL}, deleting it breaks that, not this."
+say "  List them first:  gcloud iam workload-identity-pools list --location=global"
+say ""
 handle "$WIF_POOL (workload identity)" \
   "gcloud iam workload-identity-pools describe $WIF_POOL --location=global" \
   "gcloud iam workload-identity-pools delete $WIF_POOL --location=global --quiet"
