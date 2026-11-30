@@ -60,6 +60,10 @@ from .stages import PLANNING_ROUND
 _DECIDED: dict[AuditorDecision, IssueOutcome] = {
     AuditorDecision.CONFIRM_FINDING: IssueOutcome.CONFIRMED_FINDING,
     AuditorDecision.ACCEPT_EXPLANATION: IssueOutcome.NO_FINDING,
+    # Closed by the auditor with no finding: the same outcome as accepting an
+    # explanation. outcome.py already counts it as resolving the issue; leaving
+    # it out here kept the issue in whatever bucket the engine last gave it.
+    AuditorDecision.CLOSE_WITHOUT_FINDING: IssueOutcome.NO_FINDING,
     AuditorDecision.RESOLVE: IssueOutcome.CLEARED_ISSUE,
     AuditorDecision.NOT_APPLICABLE: IssueOutcome.CLEARED_ISSUE,
 }

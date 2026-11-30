@@ -1713,7 +1713,7 @@ export type OutcomeState = 'IN_PROGRESS' | 'READY_FOR_FINALIZATION' | 'FINALIZED
  * rulebook does not look for. The screen says which, because only the first has
  * a rule and a figure standing behind it.
  */
-export type FindingOrigin = 'SYSTEM_CONFIRMED' | 'AUDITOR_ADDED'
+export type FindingOrigin = 'SYSTEM_CONFIRMED' | 'AUDITOR_ADDED' | 'INVESTIGATION_CONFIRMED'
 
 /** How settled a finding is. Only CONFIRMED reaches the report. */
 export type FindingStatus = 'POTENTIAL_ISSUE' | 'CONFIRMED' | 'REQUIRES_FURTHER_INVESTIGATION'
@@ -3490,3 +3490,92 @@ export interface ImportSuppliersView {
   outcome?: { read: number; outstanding?: number; reason: string }
   changed?: number
 }
+
+// ------------------------------------------------------ the Findings register
+
+/** Where a register item stands, in the order the page reads them. */
+export type RegisterBucket = 'TO_DECIDE' | 'TO_INVESTIGATE' | 'CONFIRMED' | 'NOT_A_FINDING' | 'CLEARED'
+
+/** Which part of the platform noticed. */
+export type RegisterSource =
+  | 'VALIDATION' | 'RECONCILIATION' | 'INVESTIGATION' | 'ARTICLE_50' | 'READINGS' | 'AUDITOR'
+
+export type RegisterAction = 'CONFIRM' | 'NOT_A_FINDING' | 'REOPEN'
+
+/** One output under a register item. */
+export interface RegisterPart {
+  kind: string
+  key: string
+  source: RegisterSource
+  sourceLabel: string
+  title: string
+  summary: string
+  reference: string
+  severity: Severity | null
+  amount: string | null
+  /** Tax, where the figure is tax. */
+  vat: string | null
+  state: string
+  bucket: RegisterBucket
+  decided: boolean
+  below: boolean
+  /** Re-measured on this view rather than read from the last round. */
+  live: boolean
+  derived: boolean
+  note: string
+  ids: Record<string, string>
+  actions: RegisterAction[]
+  workbench: string
+}
+
+/** One cause, and everything that found it, lead first. */
+export interface RegisterItem {
+  key: string
+  kind: string
+  bucket: RegisterBucket
+  bucketLabel: string
+  why: string
+  below: boolean
+  sources: RegisterSource[]
+  sourceLabels: string[]
+  title: string
+  summary: string
+  reference: string
+  severity: Severity | null
+  amount: string | null
+  vat: string | null
+  live: boolean
+  derived: boolean
+  /** The return's own position (a refund claimed): shown, never added up. */
+  position: boolean
+  actions: RegisterAction[]
+  workbench: string
+  parts: RegisterPart[]
+}
+
+export interface RegisterEntry {
+  output: string
+  ref: string
+  placed: string
+  item: string
+  reason: string
+}
+
+/** Everything the case raised, one item per cause, and where every output went. */
+export interface RegisterView {
+  roundNumber: number | null
+  netVat: string | null
+  threshold: string
+  items: RegisterItem[]
+  below: RegisterItem[]
+  limits: RegisterPart[]
+  determinations: Record<string, unknown>[]
+  counts: Record<string, number>
+  /** Kept as the wire spells it: `totals` is a data dictionary the client never renames. */
+  totals: { to_decide?: string; to_investigate?: string; confirmed?: string }
+  accounted: Record<string, number>
+  ledger: RegisterEntry[]
+  bucketLabels: Record<string, string>
+  sourceLabels: Record<string, string>
+}
+

@@ -3128,6 +3128,36 @@ class ReadingGroupDecision(Base):
     updated_at: Mapped[datetime] = _now()
 
 
+class RegisterDecision(Base):
+    """ "Not a finding", on a Findings register item that keeps no decision of its own.
+
+    Most of what the register lists already has a home for the auditor's word:
+    an issue has its decisions, an observation its settled state, a rulebook
+    exception its disposition, a reading group its decision. A platform check
+    with no issue behind it, a comparison no issue carries, an agent's finding
+    and a probe have none - and an item that can be confirmed but never set
+    aside is a list that only grows, which an auditor stops reading.
+
+    Keyed by the register item's own key rather than by any table's id, because
+    those items are views over results a round re-creates: a decision filed
+    against a row id would be orphaned by the next round, and one filed against
+    the cause is still about the same thing. Confirming such an item is not
+    recorded here - it writes a finding naming the item as the check it came
+    from, and the finding is the record.
+    """
+
+    __tablename__ = "register_decisions"
+    __table_args__ = (UniqueConstraint("case_id", "item_key", name="uq_register_decision"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    item_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False, server_default="NOT_A_FINDING")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    decided_at: Mapped[datetime] = _now()
+
+
 class TaxpayerAlias(Base):
     """A name this taxpayer is established to trade under.
 

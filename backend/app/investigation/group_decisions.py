@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
@@ -267,3 +268,83 @@ async def state_of(session: AsyncSession, case_id: uuid.UUID, question: str) -> 
 
 
 __all__ = ["NoRoundYet", "decide", "state_of"]
+
+
+async def reflect_in_findings(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    question: str,
+    group: Group,
+    *,
+    decision: GroupDecision,
+    rule_title: str,
+    note: str = "",
+    actor: str = "",
+) -> None:
+    """Makes "confirm finding" on a group a finding, and withdraws it when that changes.
+
+    Confirming a finding over a population used to be recorded here and read by
+    nothing - not the Findings section, not the issues, not the report - so an
+    auditor who confirmed seventeen catering lines under Article 50 saw no
+    finding anywhere. The decision now writes one, over the rows still selected,
+    naming the group as the check it came from so the register files it under
+    the cause the group belongs to.
+
+    The tax on the rows is carried only where the question is Article 50's,
+    because there the tax on the line *is* what the provision disallows. On any
+    other question what is at stake is not the line's tax, and inventing a
+    figure would be the model-free arithmetic rule 3 asks for done wrongly; the
+    finding states the amount and the auditor adds the impact.
+
+    A later decision other than "confirm" withdraws the finding this wrote,
+    unless the auditor has since edited it - then it is theirs, and stays.
+    """
+    from . import register, service
+    from .enums import FindingOrigin, FindingStatus
+    from .models import Finding
+
+    check = register.group_check(question, group.key)
+    existing = await session.scalar(
+        select(Finding).where(Finding.case_id == case_id, Finding.source_check == check)
+    )
+    if decision is not GroupDecision.CONFIRM_FINDING:
+        if (
+            existing is not None
+            and existing.origin is FindingOrigin.AUDITOR_ADDED
+            and not existing.auditor_edited
+        ):
+            await session.delete(existing)
+            await session.flush()
+        return
+
+    article_50 = question in register.ARTICLE_50_CAUSE
+    selected = group.selected
+    references = [member.reference for member in selected if member.reference]
+    statement = f"{len(selected)} transaction(s) under {group.label}: SAR {group.amount:,.2f} before VAT" + (
+        f", carrying SAR {group.tax:,.2f} of input VAT." if article_50 else "."
+    )
+    if existing is not None:
+        existing.status = FindingStatus.CONFIRMED
+        if not existing.auditor_edited:
+            existing.statement = statement
+            existing.amount = group.amount
+            existing.vat_impact = group.tax if article_50 else existing.vat_impact
+            existing.supporting_evidence = references[:40]
+        await session.flush()
+        return
+    await service.create_finding(
+        session,
+        case_id,
+        S.FindingCreate(
+            title=f"{rule_title}: {group.label}"[:300],
+            statement=statement,
+            status=FindingStatus.CONFIRMED,
+            rationale=note or "Confirmed as a finding on the readings screen.",
+            amount=group.amount,
+            vat_impact=group.tax if article_50 else None,
+            regulatory_reference=group.citation or "",
+            supporting_evidence=references[:40],
+            check_code=check,
+            created_by=actor or "Auditor",
+        ),
+    )

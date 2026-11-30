@@ -824,6 +824,25 @@ async def _determinations(session: AsyncSession, case_id: uuid.UUID) -> list[dic
     ]
 
 
+async def _undecided_items(session: AsyncSession, case_id: uuid.UUID) -> list[dict]:
+    """What the Findings list still held open when the outcome was frozen."""
+    from . import register
+
+    built = await register.build(session, case_id)
+    open_buckets = (register.Bucket.TO_DECIDE, register.Bucket.TO_INVESTIGATE)
+    return [
+        {
+            "key": item.key,
+            "title": item.lead.title,
+            "bucket": item.bucket.value,
+            "sources": [source.value for source in item.sources],
+            "below_threshold": item in built.below,
+        }
+        for item in [*built.items, *built.below]
+        if item.bucket in open_buckets
+    ]
+
+
 async def finalize(
     session: AsyncSession, case_id: uuid.UUID, payload: S.FinalizeBody
 ) -> tuple[InvestigationOutcome | None, list[S.FinalizeWarning]]:
@@ -846,6 +865,7 @@ async def finalize(
             select(func.max(InvestigationOutcome.version)).where(InvestigationOutcome.case_id == case_id)
         )
     ) or 0
+    undecided = await _undecided_items(session, case_id)
 
     record = InvestigationOutcome(
         case_id=case_id,
@@ -871,6 +891,11 @@ async def finalize(
                 for f in view.findings
                 if f.status is not FindingStatus.CONFIRMED
             ],
+            # Everything on the Findings list still to decide or investigate
+            # when the auditor signed, so the version says what was left open -
+            # not only the issues, but every check, rulebook cause, difference
+            # and observation the list held. None of it reaches the report.
+            "undecided_items": undecided,
             "reconciliation_summary": [r.model_dump(mode="json") for r in view.reconciliation_summary],
             "investigation_performed": view.investigation_performed,
             "evidence_reviewed": view.evidence_reviewed,

@@ -163,6 +163,24 @@ export function InvestigationWorkspace({
   const refresh = useCallback(() => setReload((value) => value + 1), [])
 
   /**
+   * From an item on the Findings list to the screen that shows it in full.
+   *
+   * The list names what found each item; the Analysis and Documents sections
+   * are still where its rows, its comparison and its reasoning are worked.
+   */
+  const openWorkbench = useCallback((workbench: string) => {
+    if (workbench === 'readings') {
+      onSelectTab('documents')
+      setDocumentSection('readings')
+      return
+    }
+    if (workbench === 'validation' || workbench === 'reconciliation' || workbench === 'investigation') {
+      onSelectTab('analysis')
+      setSection(workbench)
+    }
+  }, [onSelectTab])
+
+  /**
    * The way to the one box every letter is written in.
    *
    * Every screen that can produce a letter - the completeness check, the
@@ -570,6 +588,7 @@ export function InvestigationWorkspace({
               view={outcome}
               onRefresh={refresh}
               onGoToReport={() => setFindingsSection('report')}
+              onOpen={openWorkbench}
             />
           ) : (
             <StateNotice tone="loading" title="Loading" message="Fetching the outcome." />

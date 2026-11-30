@@ -10,6 +10,8 @@ import type {
   ActivityProfilesRead,
   CounterpartiesView,
   FindingsPage,
+  RegisterAction,
+  RegisterView,
   GroupAnswered,
   GroupApproved,
   GroupDecisionResult,
@@ -397,6 +399,27 @@ export const investigationApi = {
    */
   findingsPage(caseId: string, round?: number | null): Promise<FindingsPage> {
     return request(`/cases/${caseId}/investigation/findings-page${roundQuery(round)}`)
+  },
+
+  /**
+   * The Findings list: every output any part of the platform produced, one
+   * item per cause, with the ledger that says where each output went.
+   */
+  register(caseId: string, round?: number | null): Promise<RegisterView> {
+    return request(`/cases/${caseId}/investigation/register${roundQuery(round)}`)
+  },
+
+  /** One decision on one part of a register item, through the record it already has. */
+  registerDecision(
+    caseId: string,
+    partKey: string,
+    action: RegisterAction,
+    reason: string,
+  ): Promise<{ recorded: string }> {
+    return request(`/cases/${caseId}/investigation/register/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ part_key: partKey, action, reason }),
+    })
   },
 
   /**
