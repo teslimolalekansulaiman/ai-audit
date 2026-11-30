@@ -37,6 +37,15 @@ def declared(name: str) -> list[str]:
     return re.findall(rf"^    {name}=(.*)$", ENVIRONMENTS, re.M)
 
 
+#: The environments the file declares, read from it rather than listed here.
+#:
+#: Naming them in this file is how these checks went stale: they asked about
+#: `dev` and `stable` after the deployment had been collapsed to one
+#: environment, so three of them failed on a file that was correct. The set is
+#: the deployment's to decide; what is checked is that each one holds together.
+DECLARED: tuple[str, ...] = tuple(re.findall(r"^  ([a-z0-9]+)\)$", ENVIRONMENTS, re.M))
+
+
 class TestEveryEnvironmentDecidesDeliberately:
     def test_each_one_says_whether_it_offers_them(self):
         """Blank has to be deliberate: a variable passed empty replaces a
@@ -78,6 +87,8 @@ class TestTheFileCanActuallyBeRead:
         "LOCAL_EMBEDDING_MODEL",
         "LOCAL_EMBEDDING_BATCH_SIZE",
         "LOCAL_EMBEDDING_CONCURRENCY",
+        "GENERATION_MODEL",
+        "EMBEDDING_MODEL",
     )
 
     def environment(self, name: str) -> dict[str, str]:
@@ -100,20 +111,47 @@ class TestTheFileCanActuallyBeRead:
         assert done.returncode == 0, done.stderr
         return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
 
-    def test_dev_reads_back_the_names_it_was_given(self):
-        """A name with a space in it is the case that broke, so it is the case
-        that is checked."""
-        values = self.environment("dev")
+    def test_every_declared_environment_reads_back(self):
+        """Sourcing under ``set -u`` leaves every variable above defined.
 
-        assert values.get("LOCAL_PROFILE_NAME") == "On this deployment"
-        assert values.get("HOSTED_PROFILE_NAME") == "Hosted"
+        That covers both faults that have actually broken a deploy here. One is
+        a value with spaces and no quotes, which assigns the first word and
+        runs the rest as a command - the file stays syntactically valid, so
+        ``bash -n`` passes it and the build fails in forty-seven seconds. The
+        other is a variable left out altogether, which reaches a build empty
+        and replaces its default rather than falling back to it.
+        """
+        for name in DECLARED:
+            values = self.environment(name)
 
-    def test_dev_reads_back_the_models_it_offers(self):
-        values = self.environment("dev")
+            missing = [v for v in self.WANTED if v not in values]
+            assert not missing, f"{name} leaves {missing} undefined"
 
-        assert values.get("LOCAL_GENERATION_MODEL") == "qwen3:4b"
-        assert values.get("LOCAL_EMBEDDING_MODEL") == "bge-m3"
-        assert values.get("LOCAL_EMBEDDING_BATCH_SIZE") == "64"
+    def test_a_name_with_a_space_survives_being_read(self):
+        """The regression itself, wherever a deployment still names one.
+
+        An unquoted value loses everything after its first word, and the first
+        word alone looks plausible - "On" where "On this deployment" was meant.
+        So the file's own text is compared against what sourcing returns, and
+        a value that arrived truncated fails here rather than at a deploy.
+
+        Where an environment offers nothing beside itself both names are blank
+        and there is nothing to quote; the pair is still asserted, because a
+        local name with nothing to go back to is a screen offering one choice.
+        """
+        for index, name in enumerate(DECLARED):
+            values = self.environment(name)
+            local, hosted = values["LOCAL_PROFILE_NAME"], values["HOSTED_PROFILE_NAME"]
+
+            assert bool(local) == bool(hosted), f"{name} names one profile and not the other"
+            for variable, read_back in (
+                ("LOCAL_PROFILE_NAME", local),
+                ("HOSTED_PROFILE_NAME", hosted),
+            ):
+                in_the_file = declared(variable)[index].strip().strip('"')
+                assert read_back == in_the_file, (
+                    f"{name} declares {variable}={in_the_file!r} and reads back {read_back!r}"
+                )
 
 
 class TestTheImageHoldsWhatIsOffered:
@@ -125,7 +163,17 @@ class TestTheImageHoldsWhatIsOffered:
     but this connects them.
     """
 
-    WANTED = ("SIDECAR_MODELS", "LOCAL_MODELS", "LOCAL_GENERATION_MODEL", "LOCAL_EMBEDDING_MODEL")
+    WANTED = (
+        "SIDECAR_MODELS",
+        "LOCAL_MODELS",
+        "LOCAL_GENERATION_MODEL",
+        "LOCAL_EMBEDDING_MODEL",
+        "LLM_TARGET",
+        "LLM_BASE_URL",
+        "GENERATION_MODEL",
+        "EMBEDDING_BASE_URL",
+        "EMBEDDING_MODEL",
+    )
 
     def environment(self, name: str) -> dict[str, str]:
         import subprocess
@@ -146,14 +194,42 @@ class TestTheImageHoldsWhatIsOffered:
 
         assert len(re.findall(r"^    SIDECAR_MODELS=", ENVIRONMENTS, re.M)) == len(blocks)
 
-    def test_the_model_a_profile_offers_is_in_the_image(self):
-        for name in ("stable", "dev"):
+    def test_the_models_an_environment_names_are_in_the_image(self):
+        """Two ways a model reaches the sidecar, and both are checked.
+
+        It can be *offered* beside a hosted deployment, which the LOCAL_ block
+        describes. Or it can be what the environment runs on outright, which is
+        LLM_TARGET on the OpenAI protocol with no base URL - localhost, and
+        localhost is this image. The second case is the one the earlier version
+        of this test could not see, because it asked two environments by name
+        and neither of them was the one that serves from the sidecar.
+
+        Either way the failure is identical and invisible: the deploy succeeds,
+        the screen agrees, and every call fails on a model that is not there.
+        """
+        for name in DECLARED:
             values = self.environment(name)
-            if values.get("LOCAL_MODELS") != "true":
-                continue
             held = values["SIDECAR_MODELS"].split()
-            assert values["LOCAL_GENERATION_MODEL"] in held, name
-            assert values["LOCAL_EMBEDDING_MODEL"] in held, name
+
+            if values["LOCAL_MODELS"] == "true":
+                assert values["LOCAL_GENERATION_MODEL"] in held, f"{name} offers a model it lacks"
+                assert values["LOCAL_EMBEDDING_MODEL"] in held, f"{name} offers a model it lacks"
+
+            # Generation on the sidecar: the OpenAI protocol pointed at no host
+            # of its own. An Anthropic environment also leaves LLM_BASE_URL
+            # blank - the SDK needs none - so the target is what distinguishes
+            # them, not the absence of a URL.
+            if values["LLM_TARGET"] == "openai_compatible" and not values["LLM_BASE_URL"]:
+                assert values["GENERATION_MODEL"] in held, (
+                    f"{name} generates with {values['GENERATION_MODEL']}, which is not in its image"
+                )
+
+            # Embeddings have no fallback to a provider: given no host they are
+            # the sidecar's, whatever generation does.
+            if not values["EMBEDDING_BASE_URL"]:
+                assert values["EMBEDDING_MODEL"] in held, (
+                    f"{name} embeds with {values['EMBEDDING_MODEL']}, which is not in its image"
+                )
 
     def test_the_image_is_what_the_build_is_given(self):
         """Per environment, not one default for both - stable serves from this

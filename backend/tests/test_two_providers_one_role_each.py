@@ -50,8 +50,16 @@ def environments() -> dict[str, dict[str, str]]:
 
 
 class TestEveryEnvironmentSaysWhereGenerationRuns:
-    def test_the_file_describes_more_than_one_environment(self):
-        assert len(environments()) >= 2, "the parser found no environments to check"
+    def test_the_parser_finds_the_environments_to_check(self):
+        """Not a count of them - that is the deployment's to decide, and this
+        asked for two after the file had been collapsed to one.
+
+        What it guards is the failure that would make every check below pass
+        without looking: a parser that matched nothing loops over nothing and
+        reports a clean file. Which is the same false pass the engine's own
+        rule about empty populations exists to prevent.
+        """
+        assert environments(), "the parser found no environments to check"
 
     def test_the_target_is_named_and_not_inherited(self):
         """A target left to a default is a target nobody chose - and the
