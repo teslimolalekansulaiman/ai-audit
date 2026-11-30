@@ -25,6 +25,21 @@ ENVIRONMENTS="${HERE}/environments.sh"
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
 REGION="${REGION:-me-central2}"
 
+# Every gcloud call below is scoped to ${PROJECT}, and this is how.
+#
+# None of them passed --project, and PROJECT reached only the header, the
+# service-account addresses and the confirmation prompt. So
+# `PROJECT=other-project ./teardown.sh` printed "Project: other-project",
+# asked for *that* id to confirm, and then described and deleted resources in
+# whatever `gcloud config get-value project` happened to be - which is how a
+# sandbox holding a working deployment gets torn down by a command that names
+# a different project throughout.
+#
+# Set here rather than added to thirty call sites, because a call site added
+# later cannot forget it. CLOUDSDK_CORE_PROJECT is gcloud's own override for
+# core/project and lasts only as long as this script.
+export CLOUDSDK_CORE_PROJECT="${PROJECT}"
+
 # The names retired along the way, listed because nothing else knows them any
 # more: eaudit-frontend and eaudit-backend were the two-service arrangement,
 # eaudit-ollama the model as a service of its own, and eaudit-app and
