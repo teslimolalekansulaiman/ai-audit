@@ -3699,6 +3699,20 @@ async def record_decision(
             # touching anything the auditor has written.
             existing.decision_id = decision.id
             existing.round_number = round_number
+    else:
+        # The latest decision wins. A confirmed issue the auditor now decides
+        # otherwise is no longer a finding, and the finding its confirmation
+        # wrote is withdrawn with it - which is what the findings route has
+        # always told an auditor trying to delete one ("reversed by deciding
+        # the flag again"). Left in place it stayed in the count and in the
+        # report while the issue sat under some other outcome.
+        confirmed = await session.scalar(
+            select(Finding).where(
+                Finding.flag_id == flag_id, Finding.origin == FindingOrigin.SYSTEM_CONFIRMED
+            )
+        )
+        if confirmed is not None:
+            await session.delete(confirmed)
 
     session.add(
         InvestigationEvent(

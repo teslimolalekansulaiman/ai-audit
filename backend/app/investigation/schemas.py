@@ -4067,6 +4067,106 @@ class FindingsPageOut(Model):
     counts: dict[str, int] = {}
 
 
+# ------------------------------------------------- the Findings register
+class RegisterPartOut(Model):
+    """One output under a register item, with the buttons it can take."""
+
+    kind: str
+    key: str
+    source: str
+    source_label: str
+    title: str
+    summary: str = ""
+    reference: str = ""
+    severity: Severity | None = None
+    amount: Decimal | None = None
+    #: Tax, where the figure is tax. A base and a tax are never added.
+    vat: Decimal | None = None
+    state: str = ""
+    bucket: str
+    decided: bool = False
+    below: bool = False
+    #: Re-measured on this view rather than read from the last round.
+    live: bool = False
+    #: Made of other comparisons' figures; never added to a total.
+    derived: bool = False
+    note: str = ""
+    ids: dict[str, str] = {}
+    actions: list[str] = []
+    workbench: str = ""
+
+
+class RegisterItemOut(Model):
+    """One cause, and everything that found it, lead first."""
+
+    key: str
+    kind: str
+    bucket: str
+    bucket_label: str
+    #: Why it is in that bucket, in a sentence.
+    why: str
+    below: bool = False
+    sources: list[str]
+    source_labels: list[str]
+    title: str
+    summary: str = ""
+    reference: str = ""
+    severity: Severity | None = None
+    amount: Decimal | None = None
+    vat: Decimal | None = None
+    live: bool = False
+    derived: bool = False
+    #: The return's own position (a refund claimed), shown but never added up.
+    position: bool = False
+    actions: list[str] = []
+    workbench: str = ""
+    parts: list[RegisterPartOut] = []
+
+
+class RegisterEntryOut(Model):
+    output: str
+    ref: str
+    placed: str
+    item: str = ""
+    reason: str = ""
+
+
+class RegisterOut(Model):
+    """Everything the case raised, one item per cause, and where every output went."""
+
+    round_number: int | None = None
+    net_vat: Decimal | None = None
+    #: The materiality threshold the below group is split at.
+    threshold: Decimal
+    items: list[RegisterItemOut] = []
+    #: Differences and measurements under the threshold, each its own item.
+    below: list[RegisterItemOut] = []
+    #: Limits of the file: never graded, never about the taxpayer.
+    limits: list[RegisterPartOut] = []
+    #: Positions taken on requests nobody answered, for the whole case.
+    determinations: list[dict] = []
+    counts: dict[str, int] = {}
+    totals: dict[str, Decimal] = {}
+    #: How many outputs went where - the register's account of itself.
+    accounted: dict[str, int] = {}
+    ledger: list[RegisterEntryOut] = []
+    bucket_labels: dict[str, str] = {}
+    source_labels: dict[str, str] = {}
+
+
+class RegisterDecisionBody(BaseModel):
+    """One decision on one part of a register item, with the auditor's reason."""
+
+    part_key: str
+    #: CONFIRM, NOT_A_FINDING or REOPEN.
+    action: str
+    reason: str = ""
+
+
+class RegisterDecisionOut(Model):
+    recorded: str
+
+
 # ------------------------------------------ readings, grouped into populations
 class GroupMemberOut(Model):
     """One transaction under a group, with everything its trace needs.

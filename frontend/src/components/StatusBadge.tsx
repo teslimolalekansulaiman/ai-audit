@@ -66,7 +66,7 @@ const RESPONSE_STYLES: Record<ResponseState, string> = {
   PARTIAL: 'bg-sky-50 text-sky-800 ring-sky-200',
   // Overridden by tone below. A rung state has no colour of its own because
   // "reminder due" and "letter to the chief executive due" are the same state.
-  RUNG_DUE: 'bg-orange-500 text-slate-950 ring-orange-500',
+  RUNG_DUE: 'bg-amber-500 text-white ring-amber-500',
   RUNG_SENT: 'bg-amber-50 text-amber-800 ring-amber-200',
   DECISION_DUE: 'bg-rose-700 text-white ring-rose-700',
   NON_RESPONSE_RECORDED: 'bg-white text-slate-600 ring-slate-300',
@@ -84,7 +84,7 @@ const RESPONSE_STYLES: Record<ResponseState, string> = {
  */
 const TONE_STYLES: Record<string, { due: string; sent: string }> = {
   GENTLE: {
-    due: 'bg-orange-500 text-slate-950 ring-orange-500',
+    due: 'bg-amber-500 text-white ring-amber-500',
     sent: 'bg-amber-50 text-amber-800 ring-amber-200',
   },
   ESCALATION: {

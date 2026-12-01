@@ -951,6 +951,8 @@ async def decide(
 
     if payload.state is HypothesisState.CONFIRMED:
         await _confirm(session, record, payload)
+    elif payload.state is HypothesisState.DISMISSED:
+        await _withdraw(session, record)
 
     from .enums import EventType
     from .service import record_event
@@ -969,6 +971,24 @@ async def decide(
 
     await session.flush()
     return record, verdict.reason
+
+
+async def _withdraw(session: AsyncSession, record: Hypothesis) -> None:
+    """Takes back the finding a confirmation wrote, when the auditor dismisses it after.
+
+    The latest decision wins, as it does on an issue. A question confirmed and
+    then dismissed left its finding behind - in the count, in the Findings
+    section and in the report - while the question itself read "dismissed".
+    Confirming it again writes the finding afresh.
+    """
+    from sqlalchemy import delete
+
+    await session.execute(
+        delete(Finding).where(
+            Finding.hypothesis_id == record.id,
+            Finding.origin == FindingOrigin.INVESTIGATION_CONFIRMED,
+        )
+    )
 
 
 async def _confirm(

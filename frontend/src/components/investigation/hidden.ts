@@ -3,8 +3,9 @@
  *
  * Hidden rather than deleted. Deleting a panel takes its component, its
  * reasoning and its tests with it, and the decision that something is not
- * wanted on screen this month is a lighter one than that - the Overview
- * section is hidden the same way, in `navigation.ts`, for the same reason.
+ * wanted on screen this month is a lighter one than that - the Overview and
+ * Option B sections are hidden the same way, in `navigation.ts`, for the same
+ * reason.
  *
  * Everything here still builds, still type-checks, and still renders correctly
  * the moment its flag is turned off. Nothing below the flag was changed to
@@ -32,4 +33,14 @@ export const HIDDEN_ON_VALIDATION = {
    * says so first.
    */
   blockingBanner: true,
+} as const
+
+export const HIDDEN_ON_RULES = {
+  /**
+   * The "Create a new rule" button on All rules, which opens {@link
+   * ../NewRuleModal}. Only the button is hidden: the dialog, its preview and
+   * approval gate, and the list of rules already written here are untouched,
+   * and a rule approved before stays in force.
+   */
+  createRule: true,
 } as const

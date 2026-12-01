@@ -195,7 +195,7 @@ export function CaseTable({ cases, onOpenCase, onRemoveCase }: CaseTableProps) {
                         event.stopPropagation()
                         onOpenCase(auditCase.id)
                       }}
-                      className="rounded font-mono text-[11px] font-semibold whitespace-nowrap text-sky-500 hover:underline"
+                      className="rounded font-mono text-[11px] font-semibold whitespace-nowrap text-brand-700 hover:underline"
                     >
                       {auditCase.caseNumber}
                     </button>

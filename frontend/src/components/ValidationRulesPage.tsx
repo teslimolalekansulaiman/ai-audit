@@ -12,6 +12,7 @@ import type {
 } from '../types'
 import { ChevronIcon } from './Icons'
 import { NewRuleModal } from './NewRuleModal'
+import { HIDDEN_ON_RULES } from './investigation/hidden'
 import { EMPTY_DRAFT, type RuleDraft } from './newRuleDraft'
 import { StateNotice } from './StateNotice'
 
@@ -145,9 +146,11 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
             document it reads.
           </p>
         </div>
-        <button type="button" onClick={() => setWriting(true)} className="btn-primary shrink-0">
-          Create a new rule
-        </button>
+        {!HIDDEN_ON_RULES.createRule ? (
+          <button type="button" onClick={() => setWriting(true)} className="btn-primary shrink-0">
+            Create a new rule
+          </button>
+        ) : null}
       </header>
 
       <p className="mt-5 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm leading-relaxed text-slate-700">
@@ -187,7 +190,7 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
                 onClick={() => setActive(family.family)}
                 className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition ${
                   family.family === active
-                    ? 'border-brand-400 font-semibold text-slate-900'
+                    ? 'border-coral-deep font-semibold text-coral-ink'
                     : 'border-transparent text-slate-500 hover:text-slate-700'
                 }`}
               >
@@ -616,8 +619,8 @@ function SourceChip({ source }: { source: ValidationRule['source'] }) {
 
 const SEVERITY_TONES: Record<string, string> = {
   Critical: 'bg-rose-50 text-rose-700 ring-rose-200',
-  High: 'bg-orange-50 text-orange-800 ring-orange-200',
-  Medium: 'bg-amber-50 text-amber-800 ring-amber-200',
+  High: 'bg-amber-50 text-amber-800 ring-amber-200',
+  Medium: 'bg-sky-50 text-sky-700 ring-sky-200',
   Low: 'bg-slate-100 text-slate-600 ring-slate-200',
   Informational: 'bg-slate-100 text-slate-500 ring-slate-200',
 }

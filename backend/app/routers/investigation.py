@@ -66,6 +66,8 @@ from ..investigation import (
     reading_service,
     receipts,
     receipts_service,
+    register,
+    register_actions,
     relationships,
     reply_review,
     reset,
@@ -2606,6 +2608,16 @@ async def decide_reading_group(
         # Not a fault, and not a five-hundred. The case has had no round, an
         # evidence request belongs to one, and the remedy is a button away.
         raise HTTPException(http_status.HTTP_409_CONFLICT, str(error)) from error
+    await group_decisions.reflect_in_findings(
+        session,
+        case_id,
+        key,
+        group,
+        decision=decision,
+        rule_title=rule.title,
+        note=payload.note.strip(),
+        actor=actor,
+    )
     await session.commit()
     state = await group_decisions.state_of(session, case_id, key)
     return {
@@ -4957,6 +4969,120 @@ async def read_findings_page(
         tax_at_risk=page.tax_at_risk,
         counts=page.counts,
     )
+
+
+def _register_part_out(part) -> S.RegisterPartOut:
+    return S.RegisterPartOut(
+        kind=part.kind.value,
+        key=part.key,
+        source=part.source.value,
+        source_label=register.SOURCE_LABELS[part.source],
+        title=part.title,
+        summary=part.summary,
+        reference=part.reference,
+        severity=part.severity,
+        amount=part.amount,
+        vat=part.vat,
+        state=part.state,
+        bucket=part.bucket.value,
+        decided=part.decided,
+        below=part.below,
+        live=part.live,
+        derived=part.derived,
+        note=part.note,
+        ids=dict(part.ids),
+        actions=[action.value for action in part.actions],
+        workbench=part.workbench,
+    )
+
+
+def _register_item_out(item) -> S.RegisterItemOut:
+    amount, vat, live = item.figure
+    return S.RegisterItemOut(
+        key=item.key,
+        kind=item.kind.value,
+        bucket=item.bucket.value,
+        bucket_label=register.BUCKET_LABELS[item.bucket],
+        why=item.why,
+        below=item.below,
+        sources=[source.value for source in item.sources],
+        source_labels=[register.SOURCE_LABELS[source] for source in item.sources],
+        title=item.lead.title,
+        summary=item.lead.summary,
+        reference=item.lead.reference,
+        severity=item.severity,
+        amount=amount,
+        vat=vat,
+        live=live,
+        derived=item.lead.derived,
+        position=item.key in register.POSITION_CAUSES,
+        actions=[action.value for action in item.lead.actions],
+        workbench=item.lead.workbench,
+        parts=[_register_part_out(part) for part in item.parts],
+    )
+
+
+@router.get("/register", response_model=S.RegisterOut)
+async def read_register(
+    case_id: uuid.UUID, round: int | None = RoundParam, session: AsyncSession = Depends(get_session)
+) -> S.RegisterOut:
+    """Everything the case raised, one item per cause, in one list.
+
+    The Findings section's list. Every output any part of the platform produced
+    - issues, platform checks, rulebook exceptions, differences, observations,
+    readings, findings - is an item or a part of one, under the threshold, in
+    the limits band, or set aside with the reason; the ledger says which.
+    """
+    await _require_case(session, case_id)
+    built = await register.build(session, case_id, round)
+    accounted: dict[str, int] = {}
+    for entry in built.ledger:
+        accounted[entry.placed] = accounted.get(entry.placed, 0) + 1
+    return S.RegisterOut(
+        round_number=built.round_number,
+        net_vat=built.net_vat,
+        threshold=built.threshold,
+        items=[_register_item_out(item) for item in built.items],
+        below=[_register_item_out(item) for item in built.below],
+        limits=[_register_part_out(part) for part in built.limits],
+        determinations=built.determinations,
+        counts=built.counts,
+        totals=built.totals,
+        accounted=accounted,
+        ledger=[
+            S.RegisterEntryOut(output=e.output, ref=e.ref, placed=e.placed, item=e.item, reason=e.reason)
+            for e in built.ledger
+        ],
+        bucket_labels={bucket.value: label for bucket, label in register.BUCKET_LABELS.items()},
+        source_labels={source.value: label for source, label in register.SOURCE_LABELS.items()},
+    )
+
+
+@router.post("/register/decision", response_model=S.RegisterDecisionOut)
+async def decide_register_item(
+    case_id: uuid.UUID,
+    payload: S.RegisterDecisionBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+) -> S.RegisterDecisionOut:
+    """One decision on one part of a register item.
+
+    Written through the record the item already has - an issue decision, an
+    observation's lifecycle, a rulebook disposition, a finding - so the register
+    and the Analysis screen that owns the item cannot disagree about it.
+    """
+    await _require_case(session, case_id)
+    try:
+        recorded = await register_actions.decide(
+            session, case_id, payload.part_key, payload.action, payload.reason, actor
+        )
+    except register_actions.NotDecidable as refused:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(refused)) from refused
+    except ValueError as malformed:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(malformed)
+        ) from malformed
+    return S.RegisterDecisionOut(recorded=recorded)
 
 
 class SupplierKeysBody(S.Model):
