@@ -89,6 +89,10 @@ class TestTheFileCanActuallyBeRead:
         "LOCAL_EMBEDDING_CONCURRENCY",
         "GENERATION_MODEL",
         "EMBEDDING_MODEL",
+        # The other thing that can be offered beside the configured models.
+        # Named here because the pairing below is about whether anything is
+        # offered at all, not about local models in particular.
+        "REMOTE_PROFILE_NAME",
     )
 
     def environment(self, name: str) -> dict[str, str]:
@@ -135,15 +139,24 @@ class TestTheFileCanActuallyBeRead:
         So the file's own text is compared against what sourcing returns, and
         a value that arrived truncated fails here rather than at a deploy.
 
-        Where an environment offers nothing beside itself both names are blank
-        and there is nothing to quote; the pair is still asserted, because a
-        local name with nothing to go back to is a screen offering one choice.
+        Where an environment offers nothing beside itself every name is blank
+        and there is nothing to quote. What is still asserted is the pairing,
+        in the only direction that matters: anything offered needs the
+        configured models named too, or the screen shows one choice and no way
+        back to what is actually deployed.
+
+        "Anything" rather than "local models": this asked about
+        LOCAL_PROFILE_NAME alone, and failed the moment an environment offered
+        a gateway instead - correctly, since the invariant had been written
+        when local was the only alternative there was.
         """
         for index, name in enumerate(DECLARED):
             values = self.environment(name)
             local, hosted = values["LOCAL_PROFILE_NAME"], values["HOSTED_PROFILE_NAME"]
+            offered = local or values["REMOTE_PROFILE_NAME"]
 
-            assert bool(local) == bool(hosted), f"{name} names one profile and not the other"
+            if offered:
+                assert hosted, f"{name} offers {offered!r} and nothing to go back to"
             for variable, read_back in (
                 ("LOCAL_PROFILE_NAME", local),
                 ("HOSTED_PROFILE_NAME", hosted),
@@ -252,7 +265,16 @@ class TestWhatTheRendererWrites:
         assert '"${HOSTED_PROFILE_NAME}\\": {}' in RENDERER
 
     def test_no_credential_is_written_into_a_profile(self):
-        profiles = RENDERER[RENDERER.index("PROFILES=") : RENDERER.index("LLM_PROFILES")]
+        """Read as the assignments, not as a slice between two landmarks.
+
+        It was the slice, opening at ``PROFILES=`` and closing at
+        ``LLM_PROFILES`` - and a comment above the assignments mentions
+        LLM_PROFILES, so the slice ran end-before-start and returned "". The
+        check has been agreeing with an empty string.
+        """
+        lines = re.findall(r'^\s*PROFILES="[^\n]*$', RENDERER, re.M)
+        assert lines, "no PROFILES assignments found, so this checks nothing"
+        profiles = "\n".join(lines)
 
         assert "api_key" not in profiles.lower()
         assert "SECRET" not in profiles

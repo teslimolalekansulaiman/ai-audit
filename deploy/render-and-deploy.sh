@@ -223,12 +223,97 @@ if [ "${LOCAL_MODELS}" = "true" ]; then
   echo "Offering local models as '${LOCAL_PROFILE_NAME}' beside '${HOSTED_PROFILE_NAME}'."
 fi
 
+# A gateway offered beside whatever this deployment is configured as.
+#
+# The mirror image of the block above: there, hosted models are configured and
+# the sidecar is the alternative; here the sidecar is configured and a gateway
+# is the alternative. The machinery is the same because a profile moves
+# llm_target, and each target carries its own endpoint in the environment.
+#
+# HUMAIN is that second endpoint, not a second provider: with
+# HUMAIN_PROTOCOL=openai it builds the same LiteLLM adapter openai_compatible
+# builds. Using openai_compatible for both was the obvious thing and does not
+# work - one target has one base URL, a profile may not move it, and a profile
+# may never carry the credential that would distinguish them.
+if [ -n "${REMOTE_PROFILE_NAME}" ]; then
+  if [ -z "${REMOTE_BASE_URL}" ]; then
+    echo "Refusing: ${REMOTE_PROFILE_NAME} is offered and names no base URL." >&2
+    exit 1
+  fi
+  if [ -z "${REMOTE_SECRET}" ]; then
+    echo "Refusing: ${REMOTE_PROFILE_NAME} reaches ${REMOTE_BASE_URL} over the" >&2
+    echo "network and names no secret to authenticate with." >&2
+    exit 1
+  fi
+  if [ -z "${HOSTED_PROFILE_NAME}" ]; then
+    echo "Refusing: a gateway is offered and the configured models have no" >&2
+    echo "name, so the screen would offer one choice and nothing to go back to." >&2
+    exit 1
+  fi
+
+  # The credential is here, in the environment, and never in LLM_PROFILES: a
+  # key in a profile would be a secret in a value that a database row selects.
+  printf '%s\n' \
+    "            - name: HUMAIN_BASE_URL" \
+    "              value: ${REMOTE_BASE_URL}" \
+    "            - name: HUMAIN_PROTOCOL" \
+    "              value: openai" \
+    "            - name: HUMAIN_API_KEY" \
+    "              valueFrom:" \
+    "                secretKeyRef:" \
+    "                  name: ${REMOTE_SECRET}" \
+    "                  key: latest" \
+    >> /workspace/llm-endpoint.yaml
+
+  # Every role cleared by name, for the reason the block above clears them: a
+  # role left naming the sidecar's model would ask the gateway for gemma3:4b,
+  # the switch would appear to work, and every call would fail on a model that
+  # is not there.
+  CLEARED=""
+  for ROLE in AUDIT_REASONING DOCUMENT_ANALYSIS RAG_GENERATION REPORT_GENERATION \
+              CLASSIFICATION SAMPLE_DRAFTING CASE_CHAT HYPOTHESIS CHALLENGE \
+              TRANSLATION; do
+    LOWER="$(echo "${ROLE}" | tr '[:upper:]' '[:lower:]')"
+    CLEARED="${CLEARED}, \"llm_role_${LOWER}_model\": \"\""
+  done
+
+  PROFILES="{\"${HOSTED_PROFILE_NAME}\": {}"
+  PROFILES="${PROFILES}, \"${REMOTE_PROFILE_NAME}\": {"
+  PROFILES="${PROFILES}\"llm_target\": \"humain\""
+  PROFILES="${PROFILES}, \"llm_default_model\": \"${REMOTE_GENERATION_MODEL}\""
+  PROFILES="${PROFILES}, \"llm_capabilities\": \"${REMOTE_CAPABILITIES}\""
+  PROFILES="${PROFILES}, \"llm_max_output_tokens\": ${REMOTE_MAX_OUTPUT_TOKENS}"
+  PROFILES="${PROFILES}, \"llm_max_concurrency\": ${REMOTE_MAX_CONCURRENCY}"
+  # Embeddings are deliberately absent, and absent is what keeps retrieval
+  # working. The corpus is found only by a query embedded under the model that
+  # produced its vectors; naming an embedding field here would move retrieval
+  # to a model the corpus has nothing under, and it would return no passages
+  # with every component reporting healthy. The sidecar keeps them.
+  PROFILES="${PROFILES}${CLEARED}}}"
+
+  printf '%s\n' \
+    "            - name: LLM_PROFILES" \
+    "              value: '${PROFILES}'" \
+    >> /workspace/llm-endpoint.yaml
+  echo "Offering ${REMOTE_BASE_URL} as '${REMOTE_PROFILE_NAME}' beside '${HOSTED_PROFILE_NAME}'."
+  echo "Retrieval stays on ${EMBEDDING_MODEL} either way."
+fi
+
 # Chosen from where the models are, because the two cannot disagree:
 # a remote endpoint with all-traffic egress is a service that cannot
 # reach it.
 EGRESS="${VPC_EGRESS}"
 if [ -z "$EGRESS" ]; then
-  if [ "${GENERATION_REMOTE}" = true ] || [ -n "${EMBEDDING_BASE_URL}" ]; then
+  # A profile counts, and this is the case that would be missed. A deployment
+  # serving everything from the sidecar reaches nothing public and is given
+  # all-traffic, which routes every packet through a VPC that has no Cloud NAT.
+  # Offer a gateway beside it and the switch takes, the screen agrees, and
+  # every call fails with "[Errno 101] Network is unreachable" - the failure
+  # this file already carries a warning about for generation, arriving by a
+  # route the warning did not cover. Egress is fixed at deploy time, so no
+  # profile can correct it afterwards.
+  if [ "${GENERATION_REMOTE}" = true ] || [ -n "${EMBEDDING_BASE_URL}" ] \
+     || [ -n "${REMOTE_BASE_URL}" ]; then
     EGRESS=private-ranges-only
   else
     EGRESS=all-traffic

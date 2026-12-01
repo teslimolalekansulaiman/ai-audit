@@ -41,6 +41,9 @@ case "${ENVIRONMENT}" in
     # What the sidecar image holds. This environment serves generation and
     # embeddings from it, so it holds both.
     SIDECAR_MODELS="bge-m3 gemma3:4b"
+    # Nothing is offered *locally* beside this: the deployment already runs on
+    # the sidecar, so a choice between it and itself is not one. These stay
+    # blank, and the gateway below is what the screen offers instead.
     LOCAL_MODELS=""
     LOCAL_GENERATION_MODEL=""
     LOCAL_CAPABILITIES=""
@@ -49,7 +52,43 @@ case "${ENVIRONMENT}" in
     LOCAL_EMBEDDING_BATCH_SIZE=64
     LOCAL_EMBEDDING_CONCURRENCY=1
     LOCAL_PROFILE_NAME=""
-    HOSTED_PROFILE_NAME=""
+    # The name the configured models are offered under. On this environment the
+    # configured models are the sidecar's, so "hosted" names the local ones -
+    # the variable means "whatever this deployment is configured as", and it is
+    # the empty overlay either way.
+    HOSTED_PROFILE_NAME="On this deployment"
+
+    # And the gateway, offered beside them as a second choice.
+    #
+    # It goes on the HUMAIN target rather than openai_compatible, and that is
+    # the whole reason this works without touching the application. A profile
+    # may move llm_target and the model; it may not move a target's base URL,
+    # and it may never carry a credential. Both endpoints on one target would
+    # therefore share one base URL and be indistinguishable. HUMAIN is a second
+    # endpoint slot of its own - with HUMAIN_PROTOCOL=openai it builds the same
+    # LiteLLM adapter openai_compatible does, so the gateway's OpenAI shape is
+    # spoken by the same code.
+    #
+    # The key stays in the environment under HUMAIN_API_KEY, read from the
+    # secret named here. Switching profile selects the endpoint; it never
+    # selects a credential.
+    REMOTE_PROFILE_NAME="Pulse"
+    REMOTE_BASE_URL=https://pulse.deloitte.com
+    REMOTE_SECRET=eaudit-pulse-api-key
+    REMOTE_GENERATION_MODEL=claude-haiku-latest
+    # No reasoning_controls: declared against a model that refuses a parameter,
+    # a capability fails every call rather than tuning one. tool_calling is
+    # declared because the gateway fronts models that honour it - watch a chat
+    # answer's trail for "Could not look anything up" and take it out if not.
+    REMOTE_CAPABILITIES=json_output,document_understanding,tool_calling
+    # 16000 rather than 8000, for the reason the gateway environment found
+    # before: a reasoning model spends its thinking from this allowance, and
+    # 8000 left the investigator cut off mid-JSON on the longer questions.
+    REMOTE_MAX_OUTPUT_TOKENS=16000
+    # No ceiling. A gateway takes what the work asks for, where the sidecar
+    # answers one at a time - and the ceiling is a property of the endpoint, so
+    # it travels with the profile rather than being set once for both.
+    REMOTE_MAX_CONCURRENCY=0
     LLM_TARGET=openai_compatible
     LLM_BASE_URL=""
     LLM_SECRET=""
